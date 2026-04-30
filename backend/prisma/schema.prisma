@@ -1,0 +1,379 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Permission {
+  // ── Documents ──────────────────────────────
+  DOCUMENT_VIEW        // view document list and metadata
+  DOCUMENT_CREATE      // upload new documents
+  DOCUMENT_UPDATE      // edit document metadata
+  DOCUMENT_DELETE      // delete documents
+  DOCUMENT_APPROVE     // approve or reject pending documents
+  DOCUMENT_SHARE       // generate public share links
+  DOCUMENT_DOWNLOAD    // download document files
+  DOCUMENT_VIEW_ALL    // view beyond own + INTERNAL (restricted/confidential)
+
+  // ── Users ──────────────────────────────────
+  USER_VIEW            // list and view user profiles
+  USER_CREATE          // invite / create new users
+  USER_UPDATE          // edit user profile, role, status
+  USER_DELETE          // deactivate / remove users
+
+  // ── Roles ──────────────────────────────────
+  ROLE_VIEW            // view roles and their permissions
+  ROLE_CREATE          // create new roles
+  ROLE_UPDATE          // edit role name, description, permissions
+  ROLE_DELETE          // delete roles
+
+  // ── Permissions ────────────────────────────
+  PERMISSION_VIEW      // view what permissions a user has
+  PERMISSION_GRANT     // assign permissions to users
+  PERMISSION_REVOKE    // revoke permissions from users
+
+  // ── Access Requests ────────────────────────
+  ACCESS_REQUEST_VIEW    // view pending access requests
+  ACCESS_REQUEST_CREATE  // submit an access request
+  ACCESS_REQUEST_REVIEW  // approve or reject access requests
+
+  // ── Categories ─────────────────────────────
+  CATEGORY_VIEW        // view categories
+  CATEGORY_CREATE      // create new categories
+  CATEGORY_UPDATE      // edit categories
+  CATEGORY_DELETE      // delete categories
+
+  // ── Departments ────────────────────────────
+  DEPARTMENT_VIEW            // view departments
+  DEPARTMENT_CREATE          // create new departments
+  DEPARTMENT_UPDATE          // edit departments
+  DEPARTMENT_DELETE          // delete departments
+  DEPARTMENT_MANAGE_MEMBERS  // assign/remove users from departments
+
+  // ── System Settings ────────────────────────
+  SETTINGS_VIEW        // view system configuration (read-only)
+  SETTINGS_UPDATE      // change system configuration
+
+  // ── Audit & Reports ────────────────────────
+  AUDIT_LOG_VIEW       // view audit logs
+  REPORT_VIEW          // view analytics and reports
+  REPORT_EXPORT        // export reports to CSV/PDF
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum DocumentPermission {
+  VIEW
+  DOWNLOAD
+  EDIT
+  DELETE
+  SHARE
+  MANAGE
+}
+
+enum DocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum DocumentClassification {
+  INTERNAL
+  RESTRICTED
+  CONFIDENTIAL
+}
+
+enum AccessRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum StorageProvider {
+  LOCAL
+  S3
+  GCS
+  AZURE_BLOB
+  DROPBOX
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  name         String?
+  avatar           String?
+  roleId           String?
+  role             Role?      @relation(fields: [roleId], references: [id])
+  status           UserStatus @default(ACTIVE)
+  twoFactorEnabled Boolean    @default(false)
+  twoFactorSecret  String?
+  createdAt        DateTime   @default(now())
+  lastLogin        DateTime?
+  refreshTokenHash String?
+
+  notifications            Notification[]
+  notificationPreferences  NotificationPreference[]
+  permissions              UserPermission[]
+  departmentId             String?
+  department               Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  documents        Document[]       @relation("DocumentUploadedBy")
+  reviewedDocs     Document[]       @relation("DocumentReviewedBy")
+  accessRequests   AccessRequest[]  @relation("AccessRequestRequestedBy")
+  reviewedRequests AccessRequest[]  @relation("AccessRequestReviewedBy")
+  accessGrants     AccessGrant[]    @relation("AccessGrantForUser")
+  grantedAccess    AccessGrant[]    @relation("AccessGrantGrantedBy")
+  auditLogs        AuditLog[]
+}
+
+model UserPermission {
+  userId     String
+  permission Permission
+  createdAt  DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, permission])
+  @@index([permission])
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  permissions RolePermission[]
+  users       User[]
+  departments Department[]
+
+  @@index([name])
+}
+
+model RolePermission {
+  roleId     String
+  permission Permission
+  createdAt  DateTime   @default(now())
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permission])
+  @@index([permission])
+}
+
+model Document {
+  id          String  @id @default(uuid())
+  title       String
+  description String?
+
+  status          DocumentStatus         @default(PENDING)
+  classification  DocumentClassification @default(INTERNAL)
+  rejectionReason String?
+
+  storageProvider  StorageProvider @default(LOCAL)
+  storageKey       String
+  originalFilename String
+  mimeType         String
+  sizeBytes        BigInt
+  checksumSha256   String?
+
+  isFavorite Boolean   @default(false)
+  isShared   Boolean   @default(false)
+  shareToken String?   @unique
+  isDeleted  Boolean   @default(false)
+  deletedAt  DateTime?
+
+  uploadedById String
+  uploadedBy   User   @relation("DocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  departmentId String?
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+
+  reviewedById String?
+  reviewedBy   User?     @relation("DocumentReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  categories     DocumentCategory[]
+  accessRequests AccessRequest[]
+  accessGrants   AccessGrant[]
+
+  @@index([status, classification])
+  @@index([uploadedById, createdAt(sort: Desc)])
+  @@index([isDeleted, createdAt(sort: Desc)])
+  @@index([departmentId])
+}
+
+model Category {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+  departmentId String?
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+
+  documents DocumentCategory[]
+}
+
+model DocumentCategory {
+  documentId String
+  categoryId String
+  createdAt  DateTime @default(now())
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, categoryId])
+  @@index([categoryId])
+}
+
+model AccessRequest {
+  id         String              @id @default(uuid())
+  documentId String
+  userId     String
+  reason     String
+  status     AccessRequestStatus @default(PENDING)
+  requestedPermissions DocumentPermission[]
+
+  reviewedById String?
+  reviewedBy   User?     @relation("AccessRequestReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user     User     @relation("AccessRequestRequestedBy", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([documentId, status, createdAt(sort: Desc)])
+  @@index([userId, status, createdAt(sort: Desc)])
+}
+
+model AccessGrant {
+  id          String   @id @default(uuid())
+  documentId  String
+  userId      String
+  grantedById String
+  permissions DocumentPermission[]
+  expiresAt   DateTime?
+  createdAt   DateTime   @default(now())
+
+  document  Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user      User     @relation("AccessGrantForUser", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User     @relation("AccessGrantGrantedBy", fields: [grantedById], references: [id], onDelete: Restrict)
+
+  @@unique([documentId, userId])
+  @@index([userId])
+  @@index([documentId])
+}
+
+model SystemSetting {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     String
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+
+  @@index([key])
+}
+
+enum NotificationType {
+  ACCESS_REQUEST_SUBMITTED
+  DOCUMENT_PENDING_APPROVAL
+  ACCESS_REQUEST_RESOLVED
+  DOCUMENT_APPROVED
+  DOCUMENT_REJECTED
+}
+
+model Notification {
+  id                 String           @id @default(uuid())
+  recipientId        String
+  type               NotificationType
+  title              String
+  message            String
+  isRead             Boolean          @default(false)
+  actionUrl          String
+  relatedDocumentId  String?
+  createdAt          DateTime         @default(now())
+
+  recipient User @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, isRead, createdAt(sort: Desc)])
+  @@index([relatedDocumentId])
+}
+
+model NotificationPreference {
+  userId    String
+  type      NotificationType
+  enabled   Boolean          @default(true)
+  updatedAt DateTime         @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, type])
+}
+
+enum AuditAction {
+  USER_LOGIN
+  USER_LOGOUT
+  UPDATE_PROFILE
+  ENABLE_2FA
+  DISABLE_2FA
+  DOCUMENT_UPLOAD
+  DOCUMENT_VIEW
+  DOCUMENT_DOWNLOAD
+  DOCUMENT_DELETE
+  DOCUMENT_APPROVE
+  DOCUMENT_REJECT
+  ACCESS_REQUEST_CREATED
+  ACCESS_REQUEST_APPROVED
+  ACCESS_REQUEST_REJECTED
+  PERMISSION_GRANTED
+  PERMISSION_REVOKED
+  ROLE_CHANGED
+  DEPARTMENT_CREATED
+  DEPARTMENT_UPDATED
+  DEPARTMENT_DELETED
+  DEPARTMENT_MEMBER_ADDED
+  DEPARTMENT_MEMBER_REMOVED
+}
+
+model AuditLog {
+  id        String      @id @default(uuid())
+  userId    String
+  action    AuditAction
+  details   Json?       // JSON object containing arbitrary metadata about the action (e.g. documentId, documentTitle, newRole)
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime    @default(now())
+
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([action, createdAt(sort: Desc)])
+}
+
+model Department {
+  id            String   @id @default(uuid())
+  name          String   @unique
+  description   String?
+  defaultRoleId String?
+  defaultRole   Role?    @relation(fields: [defaultRoleId], references: [id], onDelete: SetNull)
+  createdAt     DateTime @default(now())
+
+  users      User[]
+  categories Category[]
+  documents  Document[]
+
+  @@index([name])
+}
