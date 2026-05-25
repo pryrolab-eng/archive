@@ -1,0 +1,2 @@
+-- No database changes were required for password reset links.
+-- Reset tokens are signed and verified by the application.

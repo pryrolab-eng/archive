@@ -6,9 +6,10 @@ import { UsersController } from './users.controller';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PermissionsModule } from '../permissions/permissions.module';
 import { SettingsModule } from '../settings/settings.module';
+import { SessionsModule } from '../sessions/sessions.module';
 
 @Module({
-  imports: [PrismaModule, PermissionsModule, SettingsModule],
+  imports: [PrismaModule, PermissionsModule, SettingsModule, SessionsModule],
   controllers: [UsersController],
   providers: [
     UsersService,

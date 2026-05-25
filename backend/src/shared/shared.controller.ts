@@ -57,7 +57,10 @@ export class SharedController {
       'Content-Disposition': `inline; filename="${encodeURIComponent(doc.originalFilename)}"`,
     });
 
-    const stream = await this.storageService.getFileStream(doc.storageKey);
+    const stream = await this.storageService.getFileStream(
+      doc.storageKey,
+      doc.storageProvider,
+    );
     stream.pipe(res);
   }
 }

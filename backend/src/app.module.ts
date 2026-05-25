@@ -20,6 +20,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { SearchModule } from './search/search.module';
 import { AuditModule } from './audit/audit.module';
 import { DepartmentsModule } from './departments/departments.module';
+import { EmailModule } from './email/email.module';
 import { LoggerMiddleware } from './common/middleware/logger.middleware';
 
 import { APP_INTERCEPTOR } from '@nestjs/core';
@@ -49,6 +50,7 @@ import { UserActivityInterceptor } from './common/interceptors/user-activity.int
     SearchModule,
     AuditModule,
     DepartmentsModule,
+    EmailModule,
   ],
   controllers: [AppController],
   providers: [

@@ -1,8 +1,8 @@
-import { AuditAction } from '@prisma/client';
+import type { AuditActionValue } from '../audit.constants';
 
 export class CreateAuditLogDto {
-  userId: string;
-  action: AuditAction;
+  userId?: string | null;
+  action: AuditActionValue;
   details?: Record<string, any>;
   ipAddress?: string;
   userAgent?: string;

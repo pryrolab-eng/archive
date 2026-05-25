@@ -278,8 +278,6 @@ export class PrismaDocumentsRepository implements DocumentsRepository {
     dto: CreateDocumentDto,
     fileInfo: FileInfo,
   ) {
-    const storageProvider = await this.settingsService.getStorageProvider();
-
     const created = await this.prisma.document.create({
       data: {
         title: dto.title,
@@ -287,7 +285,7 @@ export class PrismaDocumentsRepository implements DocumentsRepository {
         classification: dto.classification ?? 'INTERNAL',
         uploadedById: userId,
         departmentId: dto.departmentId,
-        storageProvider,
+        storageProvider: fileInfo.storageProvider,
         storageKey: fileInfo.storageKey,
         originalFilename: fileInfo.originalFilename,
         mimeType: fileInfo.mimeType,

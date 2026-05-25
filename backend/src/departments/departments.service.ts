@@ -127,6 +127,7 @@ export class DepartmentsService {
     await this.findById(departmentId);
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
+    if (user.departmentId !== departmentId) return;
     await this.prisma.user.update({ where: { id: userId }, data: { departmentId: null } });
     await this.prisma.auditLog.create({
       data: {
@@ -147,12 +148,27 @@ export class DepartmentsService {
     const cat = await this.prisma.category.findUnique({ where: { id: categoryId } });
     if (!cat) throw new NotFoundException('Category not found');
     await this.prisma.category.update({ where: { id: categoryId }, data: { departmentId } });
+    await this.prisma.auditLog.create({
+      data: {
+        userId: actorId,
+        action: 'DEPARTMENT_UPDATED',
+        details: { departmentId, categoryId, change: 'CATEGORY_ASSIGNED' },
+      },
+    });
   }
 
   async removeCategory(departmentId: string, categoryId: string, actorId: string) {
     await this.findById(departmentId);
     const cat = await this.prisma.category.findUnique({ where: { id: categoryId } });
     if (!cat) throw new NotFoundException('Category not found');
+    if (cat.departmentId !== departmentId) return;
     await this.prisma.category.update({ where: { id: categoryId }, data: { departmentId: null } });
+    await this.prisma.auditLog.create({
+      data: {
+        userId: actorId,
+        action: 'DEPARTMENT_UPDATED',
+        details: { departmentId, categoryId, change: 'CATEGORY_REMOVED' },
+      },
+    });
   }
 }

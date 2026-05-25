@@ -1,5 +1,23 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+} from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import type { EmailConfig, EmailProviderPreset } from '../email/email.types';
+
+export const MASKED_SECRET_VALUE = '********';
+
+const SECRET_SETTING_KEYS = new Set([
+  'SMTP_PASSWORD',
+  'S3_SECRET_ACCESS_KEY',
+  'GCS_SERVICE_ACCOUNT_KEY',
+  'DROPBOX_CLIENT_SECRET',
+  'DROPBOX_REFRESH_TOKEN',
+  'DROPBOX_ACCESS_TOKEN',
+]);
 
 // Default system configurations
 const DEFAULT_SETTINGS = {
@@ -26,6 +44,16 @@ const DEFAULT_SETTINGS = {
   // Legacy: short-lived token from App Console (optional fallback)
   DROPBOX_ACCESS_TOKEN: '',
   DROPBOX_FOLDER_PATH: '/ubumwe-archive',
+  EMAIL_ENABLED: 'false',
+  EMAIL_PROVIDER_PRESET: 'CUSTOM_SMTP',
+  EMAIL_FROM_NAME: 'Ubumwe Archive',
+  EMAIL_FROM_ADDRESS: '',
+  EMAIL_REPLY_TO: '',
+  SMTP_HOST: '',
+  SMTP_PORT: '587',
+  SMTP_SECURE: 'false',
+  SMTP_USERNAME: '',
+  SMTP_PASSWORD: '',
 };
 
 @Injectable()
@@ -46,7 +74,9 @@ export class SettingsService implements OnModuleInit {
 
   private async seedDefaults() {
     for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
-      const existing = await this.prisma.systemSetting.findUnique({ where: { key } });
+      const existing = await this.prisma.systemSetting.findUnique({
+        where: { key },
+      });
       if (!existing) {
         await this.prisma.systemSetting.create({
           data: { key, value },
@@ -71,47 +101,70 @@ export class SettingsService implements OnModuleInit {
     const records = await this.prisma.systemSetting.findMany({
       select: { key: true, value: true, updatedAt: true, updatedBy: true },
     });
-    
-    return records.reduce((acc, obj) => {
-      // Try to parse JSON arrays (like ALLOWED_MIME_TYPES)
-      let parsedValue = obj.value;
-      try {
-        parsedValue = JSON.parse(obj.value);
-      } catch (e) {
-        // keep as string if not JSON
-      }
-      
-      acc[obj.key] = {
-        value: parsedValue,
-        updatedAt: obj.updatedAt,
-        updatedBy: obj.updatedBy,
-      };
-      return acc;
-    }, {} as Record<string, any>);
+
+    return records.reduce(
+      (acc, obj) => {
+        // Try to parse JSON arrays (like ALLOWED_MIME_TYPES)
+        let parsedValue = SECRET_SETTING_KEYS.has(obj.key)
+          ? this.maskSecret(obj.value)
+          : obj.value;
+        try {
+          if (!SECRET_SETTING_KEYS.has(obj.key)) {
+            parsedValue = JSON.parse(obj.value);
+          }
+      } catch {
+          // keep as string if not JSON
+        }
+
+        acc[obj.key] = {
+          value: parsedValue,
+          updatedAt: obj.updatedAt,
+          updatedBy: obj.updatedBy,
+        };
+        return acc;
+      },
+      {} as Record<string, any>,
+    );
   }
 
   async get(key: string): Promise<string | undefined> {
-    if (this.cache.has(key)) return this.cache.get(key);
-    
-    const setting = await this.prisma.systemSetting.findUnique({ where: { key } });
+    if (this.cache.has(key)) {
+      const cached = this.cache.get(key);
+      return cached && SECRET_SETTING_KEYS.has(key)
+        ? this.decryptSecret(cached)
+        : cached;
+    }
+
+    const setting = await this.prisma.systemSetting.findUnique({
+      where: { key },
+    });
     if (setting) {
       this.cache.set(key, setting.value);
-      return setting.value;
+      return SECRET_SETTING_KEYS.has(key)
+        ? this.decryptSecret(setting.value)
+        : setting.value;
     }
     return undefined;
   }
 
   async set(key: string, value: string, userId: string): Promise<void> {
+    if (SECRET_SETTING_KEYS.has(key) && value === MASKED_SECRET_VALUE) {
+      return;
+    }
+
+    const storedValue =
+      SECRET_SETTING_KEYS.has(key) && value ? this.encryptSecret(value) : value;
+
     await this.prisma.systemSetting.upsert({
       where: { key },
-      update: { value, updatedBy: userId },
-      create: { key, value, updatedBy: userId },
+      update: { value: storedValue, updatedBy: userId },
+      create: { key, value: storedValue, updatedBy: userId },
     });
-    this.cache.set(key, value);
+    this.cache.set(key, storedValue);
 
     // Sync storage path to process.env so storage-path.ts picks it up immediately
     if (key === 'LOCAL_STORAGE_PATH') {
-      process.env.STORAGE_PATH = value || undefined as any;
+      process.env.STORAGE_PATH = value || (undefined as any);
     }
   }
 
@@ -127,7 +180,9 @@ export class SettingsService implements OnModuleInit {
   }
 
   async getMaxUploadSizeBytes(): Promise<number> {
-    const val = await this.get('MAX_UPLOAD_SIZE_MB') || DEFAULT_SETTINGS.MAX_UPLOAD_SIZE_MB;
+    const val =
+      (await this.get('MAX_UPLOAD_SIZE_MB')) ||
+      DEFAULT_SETTINGS.MAX_UPLOAD_SIZE_MB;
     const mb = parseInt(val, 10);
     return isNaN(mb) ? 50 * 1024 * 1024 : mb * 1024 * 1024;
   }
@@ -145,7 +200,13 @@ export class SettingsService implements OnModuleInit {
     return (await this.get('GCS_SERVICE_ACCOUNT_KEY')) ?? '';
   }
 
-  async getS3Config(): Promise<{ bucketName: string; region: string; accessKeyId: string; secretAccessKey: string; endpoint: string }> {
+  async getS3Config(): Promise<{
+    bucketName: string;
+    region: string;
+    accessKeyId: string;
+    secretAccessKey: string;
+    endpoint: string;
+  }> {
     return {
       bucketName: (await this.get('S3_BUCKET_NAME')) ?? '',
       region: (await this.get('S3_REGION')) ?? 'auto',
@@ -162,8 +223,10 @@ export class SettingsService implements OnModuleInit {
     accessToken: string;
     folderPath: string;
   }> {
-    const rawFolderPath = (await this.get('DROPBOX_FOLDER_PATH')) ?? '/ubumwe-archive';
-    const normalizedFolderPath = SettingsService.normalizeDropboxFolderPath(rawFolderPath);
+    const rawFolderPath =
+      (await this.get('DROPBOX_FOLDER_PATH')) ?? '/ubumwe-archive';
+    const normalizedFolderPath =
+      SettingsService.normalizeDropboxFolderPath(rawFolderPath);
 
     return {
       clientId: (await this.get('DROPBOX_CLIENT_ID')) ?? '',
@@ -192,17 +255,87 @@ export class SettingsService implements OnModuleInit {
     const trimmed = String(input ?? '').trim();
     const withForwardSlashes = trimmed.replace(/\\/g, '/');
     const noTrailingSlash = withForwardSlashes.replace(/\/+$/, '');
-    const ensuredLeading = noTrailingSlash.startsWith('/') ? noTrailingSlash : `/${noTrailingSlash}`;
+    const ensuredLeading = noTrailingSlash.startsWith('/')
+      ? noTrailingSlash
+      : `/${noTrailingSlash}`;
     return ensuredLeading === '' ? '/ubumwe-archive' : ensuredLeading;
   }
 
   async getLocalStorageLimitBytes(): Promise<number> {
-    const val = await this.get('LOCAL_STORAGE_LIMIT_GB') || DEFAULT_SETTINGS.LOCAL_STORAGE_LIMIT_GB;
+    const val =
+      (await this.get('LOCAL_STORAGE_LIMIT_GB')) ||
+      DEFAULT_SETTINGS.LOCAL_STORAGE_LIMIT_GB;
     const gb = parseInt(val, 10);
     return isNaN(gb) ? 10 * 1024 ** 3 : gb * 1024 ** 3;
   }
 
   async getLocalStoragePath(): Promise<string> {
     return (await this.get('LOCAL_STORAGE_PATH')) ?? '';
+  }
+
+  async getEmailConfig(): Promise<EmailConfig> {
+    const providerPreset =
+      ((await this.get('EMAIL_PROVIDER_PRESET')) as EmailProviderPreset) ||
+      'CUSTOM_SMTP';
+    return {
+      enabled: (await this.get('EMAIL_ENABLED')) === 'true',
+      providerPreset,
+      fromName: (await this.get('EMAIL_FROM_NAME')) ?? 'Ubumwe Archive',
+      fromAddress: (await this.get('EMAIL_FROM_ADDRESS')) ?? '',
+      replyTo: (await this.get('EMAIL_REPLY_TO')) ?? '',
+      smtpHost: (await this.get('SMTP_HOST')) ?? '',
+      smtpPort: Number((await this.get('SMTP_PORT')) ?? '587') || 587,
+      smtpSecure: (await this.get('SMTP_SECURE')) === 'true',
+      smtpUsername: (await this.get('SMTP_USERNAME')) ?? '',
+      smtpPassword: (await this.get('SMTP_PASSWORD')) ?? '',
+    };
+  }
+
+  private maskSecret(value: string): string {
+    return value ? MASKED_SECRET_VALUE : '';
+  }
+
+  private encryptSecret(value: string): string {
+    const key = this.getEncryptionKey();
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, iv);
+    const encrypted = Buffer.concat([
+      cipher.update(value, 'utf8'),
+      cipher.final(),
+    ]);
+    const tag = cipher.getAuthTag();
+    return `enc:v1:${iv.toString('base64url')}:${tag.toString('base64url')}:${encrypted.toString('base64url')}`;
+  }
+
+  private decryptSecret(value: string): string {
+    if (!value || !value.startsWith('enc:v1:')) return value;
+
+    const [, , ivRaw, tagRaw, encryptedRaw] = value.split(':');
+    if (!ivRaw || !tagRaw || !encryptedRaw) return '';
+
+    const decipher = createDecipheriv(
+      'aes-256-gcm',
+      this.getEncryptionKey(),
+      Buffer.from(ivRaw, 'base64url'),
+    );
+    decipher.setAuthTag(Buffer.from(tagRaw, 'base64url'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(encryptedRaw, 'base64url')),
+      decipher.final(),
+    ]);
+    return decrypted.toString('utf8');
+  }
+
+  private getEncryptionKey(): Buffer {
+    const configuredKey = process.env.EMAIL_ENCRYPTION_KEY;
+    const fallbackKey =
+      process.env.NODE_ENV === 'production' ? '' : process.env.JWT_SECRET;
+    const source = configuredKey || fallbackKey;
+    if (!source) {
+      throw new Error(
+        'EMAIL_ENCRYPTION_KEY is required for encrypted secret settings',
+      );
+    }
+    return createHash('sha256').update(source).digest();
   }
 }

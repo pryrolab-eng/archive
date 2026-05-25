@@ -13,8 +13,9 @@ import {
    BadRequestException,
    NotFoundException,
    ForbiddenException,
-   Query,
-   HttpException,
+  Query,
+  HttpException,
+  Req,
  } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -22,7 +23,9 @@ import { diskStorage } from 'multer';
 import { extname } from 'path';
 import { existsSync, unlinkSync } from 'fs';
 import type { Response } from 'express';
+import type { Request } from 'express';
 import { DocumentPermission, Permission } from '@prisma/client';
+import { JwtService } from '@nestjs/jwt';
 import { ApiTags, ApiOperation, ApiBody, ApiConsumes } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -41,6 +44,8 @@ import { EventsService } from '../events/events.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { getTempPath } from '../config/storage-path';
 import { DropboxResponseError } from 'dropbox';
+import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
+import { UsersService } from '../users/users.service';
 
 @ApiTags('Documents')
 @Controller('documents')
@@ -54,6 +59,8 @@ export class DocumentsController {
     private readonly permissionsService: PermissionsService,
     private readonly eventsService: EventsService,
     private readonly prisma: PrismaService,
+    private readonly jwtService: JwtService,
+    private readonly usersService: UsersService,
   ) {}
 
   @Get()
@@ -183,6 +190,7 @@ export class DocumentsController {
       finalStorageKey = await this.storageService.copyTempFileToStorage(
         file.path,
         uniqueKey,
+        provider,
       );
       this.logger.log(`[upload:${uploadId}] storage_copy_ok key=${finalStorageKey}`);
     } catch (err) {
@@ -233,6 +241,7 @@ export class DocumentsController {
           originalFilename: file.originalname,
           mimeType: file.mimetype,
           sizeBytes: file.size,
+          storageProvider: provider,
           storageKey: finalStorageKey,
         },
       );
@@ -244,7 +253,7 @@ export class DocumentsController {
         safe.stack,
       );
       try {
-        await this.storageService.deleteFile(finalStorageKey);
+        await this.storageService.deleteFile(finalStorageKey, provider);
       } catch (cleanupErr) {
         const cleanupSafe = DocumentsController.describeError(cleanupErr);
         this.logger.error(
@@ -376,16 +385,20 @@ export class DocumentsController {
   async download(
     @Param('id') id: string, 
     @Res() res: Response,
+    @Req() req: Request,
     @Query('disposition') disposition = 'attachment',
     @Query('token') token?: string,
-    @CurrentUser() user?: AuthUser,
   ) {
     // 1. Validate Access (Either via JWT or One-Time Token)
     let hasAccess = false;
 
     if (token) {
       hasAccess = await this.documentsService.validateAndUseToken(token, id);
-    } else if (user) {
+    } else {
+      const user = await this.getOptionalBearerUser(req);
+      if (!user) {
+        throw new ForbiddenException('Invalid or expired download token / No permissions');
+      }
       const perms = await this.permissionsService.getUserPermissions(user.userId);
       const permStrings = new Set(Array.from(perms).map(String));
       const doc = await this.documentsService.getForUser(
@@ -418,11 +431,43 @@ export class DocumentsController {
     }
 
     try {
-      const stream = await this.storageService.getFileStream(doc.storageKey);
+      const stream = await this.storageService.getFileStream(
+        doc.storageKey,
+        doc.storageProvider,
+      );
       stream.pipe(res);
     } catch (err: any) {
       if (err instanceof NotFoundException) throw err;
       throw new NotFoundException('File could not be retrieved from storage provider');
     }
+  }
+
+  private async getOptionalBearerUser(req: Request): Promise<AuthUser | null> {
+    const authorization = req.headers.authorization;
+    if (!authorization?.startsWith('Bearer ')) return null;
+
+    const token = authorization.slice('Bearer '.length).trim();
+    if (!token) return null;
+
+    let payload: JwtPayload;
+    try {
+      payload = this.jwtService.verify<JwtPayload>(token, {
+        secret: process.env.JWT_SECRET,
+      });
+    } catch {
+      return null;
+    }
+    if (payload.isMfaPending) return null;
+
+    const user = await this.usersService.findById(payload.sub);
+    if (!user) return null;
+
+    return {
+      userId: user.id,
+      email: user.email,
+      role: user.role?.name ?? payload.role ?? '',
+      departmentId: user.departmentId ?? null,
+      sessionId: payload.sessionId,
+    };
   }
 }

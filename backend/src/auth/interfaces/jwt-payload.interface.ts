@@ -5,4 +5,6 @@ export interface JwtPayload {
   role: string;
   /** Set to true only for the short-lived MFA pending token. */
   isMfaPending?: boolean;
+  /** Present on normal access tokens created from a tracked refresh session. */
+  sessionId?: string;
 }

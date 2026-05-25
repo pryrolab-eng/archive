@@ -5,6 +5,7 @@ import { promises as fs, createReadStream } from 'fs';
 import { Readable } from 'stream';
 import { join } from 'path';
 import { getDocumentsPath } from '../config/storage-path';
+import type { StorageProvider as PrismaStorageProvider } from '@prisma/client';
 import { Storage as GcsStorage } from '@google-cloud/storage';
 import {
   S3Client,
@@ -15,13 +16,15 @@ import { Upload } from '@aws-sdk/lib-storage';
 import { Dropbox, DropboxResponseError } from 'dropbox';
 import type { files } from 'dropbox/types';
 
-export interface StorageProvider {
+type SupportedStorageProvider = Exclude<PrismaStorageProvider, 'AZURE_BLOB'>;
+
+export interface FileStorageProvider {
   uploadFile(sourcePath: string, destinationKey: string): Promise<string>;
   getFileStream(storageKey: string): Promise<Readable>;
   deleteFile(storageKey: string): Promise<void>;
 }
 
-class LocalStorageProvider implements StorageProvider {
+class LocalStorageProvider implements FileStorageProvider {
   private readonly destDir: string;
 
   constructor() {
@@ -57,7 +60,7 @@ class LocalStorageProvider implements StorageProvider {
   }
 }
 
-class S3StorageProvider implements StorageProvider {
+class S3StorageProvider implements FileStorageProvider {
   private readonly logger = new Logger(S3StorageProvider.name);
   private client: S3Client;
   private bucketName: string;
@@ -118,7 +121,7 @@ class S3StorageProvider implements StorageProvider {
   }
 }
 
-class GcsStorageProvider implements StorageProvider {
+class GcsStorageProvider implements FileStorageProvider {
   private readonly logger = new Logger(GcsStorageProvider.name);
   private client: GcsStorage;
   private bucketName: string;
@@ -168,7 +171,7 @@ class GcsStorageProvider implements StorageProvider {
   }
 }
 
-class DropboxStorageProvider implements StorageProvider {
+class DropboxStorageProvider implements FileStorageProvider {
   private readonly logger = new Logger(DropboxStorageProvider.name);
   private client: Dropbox;
   private folderPath: string;
@@ -310,9 +313,15 @@ export class StorageService {
 
   constructor(private readonly settingsService: SettingsService) {}
 
-  private async getActiveProvider(): Promise<StorageProvider> {
-    const providerName = await this.settingsService.getStorageProvider();
-    if (providerName === 'GCS') {
+  private async getProvider(
+    providerName?: PrismaStorageProvider,
+  ): Promise<FileStorageProvider> {
+    const resolvedProvider =
+      providerName ?? (await this.settingsService.getStorageProvider());
+    if (resolvedProvider === 'AZURE_BLOB') {
+      throw new Error('Azure Blob storage is not implemented in this deployment.');
+    }
+    if (resolvedProvider === 'GCS') {
       const keyJson = await this.settingsService.getGcsServiceAccountKey();
       const bucketName = await this.settingsService.getGcsBucketName();
       if (!keyJson || !bucketName) {
@@ -322,7 +331,7 @@ export class StorageService {
       }
       return new GcsStorageProvider(keyJson, bucketName);
     }
-    if (providerName === 'S3') {
+    if (resolvedProvider === 'S3') {
       const { bucketName, region, accessKeyId, secretAccessKey, endpoint } =
         await this.settingsService.getS3Config();
       if (!bucketName || !accessKeyId || !secretAccessKey) {
@@ -338,7 +347,7 @@ export class StorageService {
         endpoint || undefined,
       );
     }
-    if (providerName === 'DROPBOX') {
+    if (resolvedProvider === 'DROPBOX') {
       const cfg = await this.settingsService.getDropboxConfig();
       if (!SettingsService.isDropboxAuthConfigured(cfg)) {
         throw new Error(
@@ -415,23 +424,25 @@ export class StorageService {
   async copyTempFileToStorage(
     tempFilePath: string,
     uniqueKey: string,
+    providerName?: SupportedStorageProvider,
   ): Promise<string> {
-    const providerName = await this.settingsService.getStorageProvider();
+    const resolvedProvider =
+      providerName ?? (await this.settingsService.getStorageProvider());
     this.logger.log(
-      `[storage] copy_temp_to_storage provider=${providerName} key=${uniqueKey} temp=${tempFilePath}`,
+      `[storage] copy_temp_to_storage provider=${resolvedProvider} key=${uniqueKey} temp=${tempFilePath}`,
     );
 
     try {
-      const provider = await this.getActiveProvider();
+      const provider = await this.getProvider(resolvedProvider);
       const key = await provider.uploadFile(tempFilePath, uniqueKey);
       this.logger.log(
-        `[storage] copy_temp_to_storage_ok provider=${providerName} key=${key}`,
+        `[storage] copy_temp_to_storage_ok provider=${resolvedProvider} key=${key}`,
       );
       return key;
     } catch (err) {
       const msg = StorageService.describeStorageFailure(err);
       this.logger.error(
-        `[storage] copy_temp_to_storage_failed provider=${providerName} key=${uniqueKey} temp=${tempFilePath} msg=${msg}`,
+        `[storage] copy_temp_to_storage_failed provider=${resolvedProvider} key=${uniqueKey} temp=${tempFilePath} msg=${msg}`,
         err instanceof Error ? err.stack : undefined,
       );
       throw err;
@@ -458,13 +469,19 @@ export class StorageService {
     return String(err);
   }
 
-  async getFileStream(storageKey: string): Promise<Readable> {
-    const provider = await this.getActiveProvider();
+  async getFileStream(
+    storageKey: string,
+    providerName?: PrismaStorageProvider,
+  ): Promise<Readable> {
+    const provider = await this.getProvider(providerName);
     return provider.getFileStream(storageKey);
   }
 
-  async deleteFile(storageKey: string): Promise<void> {
-    const provider = await this.getActiveProvider();
+  async deleteFile(
+    storageKey: string,
+    providerName?: PrismaStorageProvider,
+  ): Promise<void> {
+    const provider = await this.getProvider(providerName);
     return provider.deleteFile(storageKey);
   }
 }

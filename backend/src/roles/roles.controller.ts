@@ -1,6 +1,7 @@
 import {
   Controller, Get, Post, Patch, Delete,
   Param, Body, UseGuards, NotFoundException, BadRequestException,
+  ConflictException, ParseEnumPipe,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { Permission } from '@prisma/client';
@@ -14,6 +15,9 @@ import { PrismaService } from '../prisma/prisma.service';
 @Controller('roles')
 export class RolesController {
   constructor(private readonly prisma: PrismaService) {}
+
+  private readonly systemRoles = ['ADMIN', 'USER'];
+  private readonly validPermissions = new Set(Object.values(Permission));
 
   @Get()
   @UseGuards(PermissionGuard)
@@ -45,6 +49,7 @@ export class RolesController {
   @ApiOperation({ summary: 'Create a new role' })
   async create(@Body() body: { name: string; description?: string; permissions?: Permission[] }) {
     if (!body.name?.trim()) throw new BadRequestException('Role name is required');
+    this.assertValidPermissions(body.permissions);
     return this.prisma.role.create({
       data: {
         name: body.name.trim().toUpperCase(),
@@ -67,6 +72,9 @@ export class RolesController {
   ) {
     const role = await this.prisma.role.findUnique({ where: { id } });
     if (!role) throw new NotFoundException('Role not found');
+    if (body.name && this.systemRoles.includes(role.name)) {
+      throw new BadRequestException('Cannot rename system roles ADMIN or USER');
+    }
     return this.prisma.role.update({
       where: { id },
       data: {
@@ -84,8 +92,17 @@ export class RolesController {
   async remove(@Param('id') id: string) {
     const role = await this.prisma.role.findUnique({ where: { id } });
     if (!role) throw new NotFoundException('Role not found');
-    if (['ADMIN', 'USER'].includes(role.name)) {
+    if (this.systemRoles.includes(role.name)) {
       throw new BadRequestException('Cannot delete system roles ADMIN or USER');
+    }
+    const [userCount, departmentCount] = await Promise.all([
+      this.prisma.user.count({ where: { roleId: id } }),
+      this.prisma.department.count({ where: { defaultRoleId: id } }),
+    ]);
+    if (userCount > 0 || departmentCount > 0) {
+      throw new ConflictException(
+        'Cannot delete a role assigned to users or department defaults',
+      );
     }
     await this.prisma.role.delete({ where: { id } });
     return { success: true };
@@ -99,8 +116,9 @@ export class RolesController {
   @ApiOperation({ summary: 'Grant a permission to a role' })
   async grantPermission(
     @Param('id') id: string,
-    @Param('permission') permission: Permission,
+    @Param('permission', new ParseEnumPipe(Permission)) permission: Permission,
   ) {
+    await this.ensureMutableRolePermissions(id);
     await this.prisma.rolePermission.upsert({
       where: { roleId_permission: { roleId: id, permission } },
       update: {},
@@ -115,8 +133,9 @@ export class RolesController {
   @ApiOperation({ summary: 'Revoke a permission from a role' })
   async revokePermission(
     @Param('id') id: string,
-    @Param('permission') permission: Permission,
+    @Param('permission', new ParseEnumPipe(Permission)) permission: Permission,
   ) {
+    await this.ensureMutableRolePermissions(id);
     await this.prisma.rolePermission.deleteMany({
       where: { roleId: id, permission },
     });
@@ -133,18 +152,48 @@ export class RolesController {
   ) {
     const role = await this.prisma.role.findUnique({ where: { id } });
     if (!role) throw new NotFoundException('Role not found');
+    if (role.name === 'ADMIN') {
+      throw new BadRequestException('Cannot change ADMIN role permissions');
+    }
+    this.assertValidPermissions(body.permissions);
+    const permissions = body.permissions ?? [];
 
     await this.prisma.$transaction([
       this.prisma.rolePermission.deleteMany({ where: { roleId: id } }),
-      this.prisma.rolePermission.createMany({
-        data: body.permissions.map(p => ({ roleId: id, permission: p })),
-        skipDuplicates: true,
-      }),
+      ...(permissions.length
+        ? [
+            this.prisma.rolePermission.createMany({
+              data: permissions.map(p => ({ roleId: id, permission: p })),
+              skipDuplicates: true,
+            }),
+          ]
+        : []),
     ]);
 
     return this.prisma.role.findUnique({
       where: { id },
       include: { permissions: { select: { permission: true } } },
     });
+  }
+
+  private async ensureMutableRolePermissions(id: string) {
+    const role = await this.prisma.role.findUnique({ where: { id } });
+    if (!role) throw new NotFoundException('Role not found');
+    if (role.name === 'ADMIN') {
+      throw new BadRequestException('Cannot change ADMIN role permissions');
+    }
+  }
+
+  private assertValidPermissions(permissions?: Permission[]) {
+    if (!permissions) return;
+    if (!Array.isArray(permissions)) {
+      throw new BadRequestException('permissions must be an array');
+    }
+    const invalidPermission = permissions.find(
+      (permission) => !this.validPermissions.has(permission),
+    );
+    if (invalidPermission) {
+      throw new BadRequestException(`Invalid permission: ${invalidPermission}`);
+    }
   }
 }

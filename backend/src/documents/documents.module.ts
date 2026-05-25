@@ -1,4 +1,5 @@
 import { Module, forwardRef } from '@nestjs/common';
+import { JwtModule } from '@nestjs/jwt';
 import { DocumentsController } from './documents.controller';
 import { DOCUMENTS_REPOSITORY } from './documents.repository';
 import { DocumentsService } from './documents.service';
@@ -9,6 +10,7 @@ import { SettingsModule } from '../settings/settings.module';
 import { EventsModule } from '../events/events.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { UsersModule } from '../users/users.module';
 
 @Module({
   imports: [
@@ -17,6 +19,8 @@ import { NotificationsModule } from '../notifications/notifications.module';
     StorageModule,
     SettingsModule,
     EventsModule,
+    JwtModule.register({}),
+    UsersModule,
     forwardRef(() => NotificationsModule),
   ],
   controllers: [DocumentsController],
@@ -30,4 +34,3 @@ import { NotificationsModule } from '../notifications/notifications.module';
   ],
 })
 export class DocumentsModule {}
-

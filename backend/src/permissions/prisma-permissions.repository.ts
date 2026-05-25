@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import type { Permission } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import type { PermissionsRepository } from './permissions.repository';
+import type {
+  PermissionsRepository,
+  UserPermissionBreakdown,
+} from './permissions.repository';
 
 @Injectable()
 export class PrismaPermissionsRepository implements PermissionsRepository {
@@ -13,6 +16,13 @@ export class PrismaPermissionsRepository implements PermissionsRepository {
    * 2. Explicit per-user overrides (via UserPermission)
    */
   async getUserPermissions(userId: string): Promise<Set<Permission>> {
+    const breakdown = await this.getUserPermissionBreakdown(userId);
+    return new Set(breakdown.effectivePermissions);
+  }
+
+  async getUserPermissionBreakdown(
+    userId: string,
+  ): Promise<UserPermissionBreakdown> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -25,15 +35,18 @@ export class PrismaPermissionsRepository implements PermissionsRepository {
       },
     });
 
-    const merged = new Set<Permission>();
+    const rolePermissions =
+      user?.role?.permissions?.map((rp) => rp.permission) ?? [];
+    const directPermissions = user?.permissions?.map((up) => up.permission) ?? [];
+    const effectivePermissions = Array.from(
+      new Set<Permission>([...rolePermissions, ...directPermissions]),
+    );
 
-    // Role-level permissions (role may be unset for some accounts)
-    user?.role?.permissions?.forEach((rp) => merged.add(rp.permission));
-
-    // User-level permission overrides (additive)
-    user?.permissions?.forEach((up) => merged.add(up.permission));
-
-    return merged;
+    return {
+      rolePermissions,
+      directPermissions,
+      effectivePermissions,
+    };
   }
 
   async getUsersWithPermission(permission: Permission): Promise<string[]> {

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { UserStatus, Role } from '@prisma/client';
+import type { UserStatus } from '@prisma/client';
 import { User } from './user.interface';
 import { UsersRepository } from './users.repository';
 import { PrismaService } from '../prisma/prisma.service';
@@ -55,8 +55,14 @@ export class PrismaUsersRepository implements UsersRepository {
     return toUser(user);
   }
 
-  async create(email: string, passwordHash: string, name?: string): Promise<User> {
-    const userRole = await this.prisma.role.findUnique({ where: { name: 'USER' } });
+  async create(
+    email: string,
+    passwordHash: string,
+    name?: string,
+  ): Promise<User> {
+    const userRole = await this.prisma.role.findUnique({
+      where: { name: 'USER' },
+    });
     const user = await this.prisma.user.create({
       data: {
         email: email.toLowerCase(),
@@ -80,6 +86,8 @@ export class PrismaUsersRepository implements UsersRepository {
       twoFactorEnabled?: boolean;
       twoFactorSecret?: string | null;
       lastLogin?: Date;
+      passwordHash?: string;
+      refreshTokenHash?: string | null;
     },
   ): Promise<User> {
     const user = await this.prisma.user.update({

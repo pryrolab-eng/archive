@@ -9,58 +9,58 @@ datasource db {
 
 enum Permission {
   // ── Documents ──────────────────────────────
-  DOCUMENT_VIEW        // view document list and metadata
-  DOCUMENT_CREATE      // upload new documents
-  DOCUMENT_UPDATE      // edit document metadata
-  DOCUMENT_DELETE      // delete documents
-  DOCUMENT_APPROVE     // approve or reject pending documents
-  DOCUMENT_SHARE       // generate public share links
-  DOCUMENT_DOWNLOAD    // download document files
-  DOCUMENT_VIEW_ALL    // view beyond own + INTERNAL (restricted/confidential)
+  DOCUMENT_VIEW // view document list and metadata
+  DOCUMENT_CREATE // upload new documents
+  DOCUMENT_UPDATE // edit document metadata
+  DOCUMENT_DELETE // delete documents
+  DOCUMENT_APPROVE // approve or reject pending documents
+  DOCUMENT_SHARE // generate public share links
+  DOCUMENT_DOWNLOAD // download document files
+  DOCUMENT_VIEW_ALL // view beyond own + INTERNAL (restricted/confidential)
 
   // ── Users ──────────────────────────────────
-  USER_VIEW            // list and view user profiles
-  USER_CREATE          // invite / create new users
-  USER_UPDATE          // edit user profile, role, status
-  USER_DELETE          // deactivate / remove users
+  USER_VIEW // list and view user profiles
+  USER_CREATE // invite / create new users
+  USER_UPDATE // edit user profile, role, status
+  USER_DELETE // deactivate / remove users
 
   // ── Roles ──────────────────────────────────
-  ROLE_VIEW            // view roles and their permissions
-  ROLE_CREATE          // create new roles
-  ROLE_UPDATE          // edit role name, description, permissions
-  ROLE_DELETE          // delete roles
+  ROLE_VIEW // view roles and their permissions
+  ROLE_CREATE // create new roles
+  ROLE_UPDATE // edit role name, description, permissions
+  ROLE_DELETE // delete roles
 
   // ── Permissions ────────────────────────────
-  PERMISSION_VIEW      // view what permissions a user has
-  PERMISSION_GRANT     // assign permissions to users
-  PERMISSION_REVOKE    // revoke permissions from users
+  PERMISSION_VIEW // view what permissions a user has
+  PERMISSION_GRANT // assign permissions to users
+  PERMISSION_REVOKE // revoke permissions from users
 
   // ── Access Requests ────────────────────────
-  ACCESS_REQUEST_VIEW    // view pending access requests
-  ACCESS_REQUEST_CREATE  // submit an access request
-  ACCESS_REQUEST_REVIEW  // approve or reject access requests
+  ACCESS_REQUEST_VIEW // view pending access requests
+  ACCESS_REQUEST_CREATE // submit an access request
+  ACCESS_REQUEST_REVIEW // approve or reject access requests
 
   // ── Categories ─────────────────────────────
-  CATEGORY_VIEW        // view categories
-  CATEGORY_CREATE      // create new categories
-  CATEGORY_UPDATE      // edit categories
-  CATEGORY_DELETE      // delete categories
+  CATEGORY_VIEW // view categories
+  CATEGORY_CREATE // create new categories
+  CATEGORY_UPDATE // edit categories
+  CATEGORY_DELETE // delete categories
 
   // ── Departments ────────────────────────────
-  DEPARTMENT_VIEW            // view departments
-  DEPARTMENT_CREATE          // create new departments
-  DEPARTMENT_UPDATE          // edit departments
-  DEPARTMENT_DELETE          // delete departments
-  DEPARTMENT_MANAGE_MEMBERS  // assign/remove users from departments
+  DEPARTMENT_VIEW // view departments
+  DEPARTMENT_CREATE // create new departments
+  DEPARTMENT_UPDATE // edit departments
+  DEPARTMENT_DELETE // delete departments
+  DEPARTMENT_MANAGE_MEMBERS // assign/remove users from departments
 
   // ── System Settings ────────────────────────
-  SETTINGS_VIEW        // view system configuration (read-only)
-  SETTINGS_UPDATE      // change system configuration
+  SETTINGS_VIEW // view system configuration (read-only)
+  SETTINGS_UPDATE // change system configuration
 
   // ── Audit & Reports ────────────────────────
-  AUDIT_LOG_VIEW       // view audit logs
-  REPORT_VIEW          // view analytics and reports
-  REPORT_EXPORT        // export reports to CSV/PDF
+  AUDIT_LOG_VIEW // view audit logs
+  REPORT_VIEW // view analytics and reports
+  REPORT_EXPORT // export reports to CSV/PDF
 }
 
 enum UserStatus {
@@ -105,10 +105,10 @@ enum StorageProvider {
 }
 
 model User {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  passwordHash String
-  name         String?
+  id               String     @id @default(uuid())
+  email            String     @unique
+  passwordHash     String
+  name             String?
   avatar           String?
   roleId           String?
   role             Role?      @relation(fields: [roleId], references: [id])
@@ -119,18 +119,39 @@ model User {
   lastLogin        DateTime?
   refreshTokenHash String?
 
-  notifications            Notification[]
-  notificationPreferences  NotificationPreference[]
-  permissions              UserPermission[]
-  departmentId             String?
-  department               Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  documents        Document[]       @relation("DocumentUploadedBy")
-  reviewedDocs     Document[]       @relation("DocumentReviewedBy")
-  accessRequests   AccessRequest[]  @relation("AccessRequestRequestedBy")
-  reviewedRequests AccessRequest[]  @relation("AccessRequestReviewedBy")
-  accessGrants     AccessGrant[]    @relation("AccessGrantForUser")
-  grantedAccess    AccessGrant[]    @relation("AccessGrantGrantedBy")
-  auditLogs        AuditLog[]
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
+  permissions             UserPermission[]
+  departmentId            String?
+  department              Department?              @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  documents               Document[]               @relation("DocumentUploadedBy")
+  reviewedDocs            Document[]               @relation("DocumentReviewedBy")
+  accessRequests          AccessRequest[]          @relation("AccessRequestRequestedBy")
+  reviewedRequests        AccessRequest[]          @relation("AccessRequestReviewedBy")
+  accessGrants            AccessGrant[]            @relation("AccessGrantForUser")
+  grantedAccess           AccessGrant[]            @relation("AccessGrantGrantedBy")
+  auditLogs               AuditLog[]
+  sessions                UserSession[]
+}
+
+model UserSession {
+  id               String    @id @default(uuid())
+  userId           String
+  refreshTokenHash String
+  ipAddress        String?
+  lastIpAddress    String?
+  userAgent        String?
+  deviceLabel      String?
+  createdAt        DateTime  @default(now())
+  lastUsedAt       DateTime  @default(now())
+  expiresAt        DateTime
+  revokedAt        DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@index([revokedAt])
 }
 
 model UserPermission {
@@ -215,10 +236,10 @@ model Document {
 }
 
 model Category {
-  id          String   @id @default(uuid())
-  name        String   @unique
-  description String?
-  createdAt   DateTime @default(now())
+  id           String      @id @default(uuid())
+  name         String      @unique
+  description  String?
+  createdAt    DateTime    @default(now())
   departmentId String?
   department   Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
 
@@ -238,11 +259,11 @@ model DocumentCategory {
 }
 
 model AccessRequest {
-  id         String              @id @default(uuid())
-  documentId String
-  userId     String
-  reason     String
-  status     AccessRequestStatus @default(PENDING)
+  id                   String               @id @default(uuid())
+  documentId           String
+  userId               String
+  reason               String
+  status               AccessRequestStatus  @default(PENDING)
   requestedPermissions DocumentPermission[]
 
   reviewedById String?
@@ -260,13 +281,13 @@ model AccessRequest {
 }
 
 model AccessGrant {
-  id          String   @id @default(uuid())
+  id          String               @id @default(uuid())
   documentId  String
   userId      String
   grantedById String
   permissions DocumentPermission[]
   expiresAt   DateTime?
-  createdAt   DateTime   @default(now())
+  createdAt   DateTime             @default(now())
 
   document  Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
   user      User     @relation("AccessGrantForUser", fields: [userId], references: [id], onDelete: Cascade)
@@ -296,15 +317,15 @@ enum NotificationType {
 }
 
 model Notification {
-  id                 String           @id @default(uuid())
-  recipientId        String
-  type               NotificationType
-  title              String
-  message            String
-  isRead             Boolean          @default(false)
-  actionUrl          String
-  relatedDocumentId  String?
-  createdAt          DateTime         @default(now())
+  id                String           @id @default(uuid())
+  recipientId       String
+  type              NotificationType
+  title             String
+  message           String
+  isRead            Boolean          @default(false)
+  actionUrl         String
+  relatedDocumentId String?
+  createdAt         DateTime         @default(now())
 
   recipient User @relation(fields: [recipientId], references: [id], onDelete: Cascade)
 
@@ -325,22 +346,37 @@ model NotificationPreference {
 
 enum AuditAction {
   USER_LOGIN
+  USER_LOGIN_FAILED
   USER_LOGOUT
   UPDATE_PROFILE
   ENABLE_2FA
   DISABLE_2FA
+  PASSWORD_RESET_REQUESTED
+  PASSWORD_RESET_COMPLETED
+  PASSWORD_RESET_FAILED
   DOCUMENT_UPLOAD
   DOCUMENT_VIEW
   DOCUMENT_DOWNLOAD
   DOCUMENT_DELETE
   DOCUMENT_APPROVE
   DOCUMENT_REJECT
+  DOCUMENT_SHARED
+  DOCUMENT_UNSHARED
   ACCESS_REQUEST_CREATED
   ACCESS_REQUEST_APPROVED
   ACCESS_REQUEST_REJECTED
   PERMISSION_GRANTED
   PERMISSION_REVOKED
   ROLE_CHANGED
+  SETTINGS_UPDATED
+  EMAIL_SETTINGS_UPDATED
+  EMAIL_TEST_SENT
+  EMAIL_TEST_FAILED
+  SESSION_CREATED
+  SESSION_REFRESHED
+  SESSION_REVOKED
+  SESSION_EXPIRED
+  REFRESH_TOKEN_REUSED
   DEPARTMENT_CREATED
   DEPARTMENT_UPDATED
   DEPARTMENT_DELETED
@@ -350,14 +386,14 @@ enum AuditAction {
 
 model AuditLog {
   id        String      @id @default(uuid())
-  userId    String
+  userId    String?
   action    AuditAction
-  details   Json?       // JSON object containing arbitrary metadata about the action (e.g. documentId, documentTitle, newRole)
+  details   Json? // JSON object containing arbitrary metadata about the action (e.g. documentId, documentTitle, newRole)
   ipAddress String?
   userAgent String?
   createdAt DateTime    @default(now())
 
-  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([action, createdAt(sort: Desc)])

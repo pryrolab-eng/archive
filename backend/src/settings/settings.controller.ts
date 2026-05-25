@@ -21,6 +21,11 @@ import { SettingsService } from './settings.service';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthUser } from '../auth/types/auth-user.type';
 import { StorageService } from '../storage/storage.service';
+import { EmailService } from '../email/email.service';
+import { EmailConfig, EmailProviderPreset } from '../email/email.types';
+import { MASKED_SECRET_VALUE } from './settings.service';
+import { AuditEventsService } from '../audit/audit-events.service';
+import { AUDIT_ACTION } from '../audit/audit.constants';
 
 @ApiTags('Settings')
 @UseGuards(JwtAuthGuard)
@@ -31,6 +36,9 @@ export class SettingsController {
     private readonly configService: ConfigService,
     @Inject(forwardRef(() => StorageService))
     private readonly storageService: StorageService,
+    @Inject(forwardRef(() => EmailService))
+    private readonly emailService: EmailService,
+    private readonly auditEvents: AuditEventsService,
   ) {}
 
   /**
@@ -67,7 +75,9 @@ export class SettingsController {
       throw new BadRequestException('Server OAuth secret is not configured.');
     }
     const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
-    const signature = createHmac('sha256', secret).update(encoded).digest('base64url');
+    const signature = createHmac('sha256', secret)
+      .update(encoded)
+      .digest('base64url');
     return `${encoded}.${signature}`;
   }
 
@@ -142,9 +152,7 @@ export class SettingsController {
   @UseGuards(PermissionGuard)
   @RequirePermission(Permission.SETTINGS_UPDATE)
   @ApiOperation({ summary: 'Create Dropbox OAuth authorization URL' })
-  async startDropboxOauth(
-    @Body() body: { redirectUri?: string },
-  ) {
+  async startDropboxOauth(@Body() body: { redirectUri?: string }) {
     const redirectUri = String(body?.redirectUri ?? '').trim();
     if (!redirectUri) {
       throw new BadRequestException('redirectUri is required');
@@ -212,7 +220,9 @@ export class SettingsController {
     const redirectUri = String(body?.redirectUri ?? '').trim();
 
     if (!code || !state || !redirectUri) {
-      throw new BadRequestException('code, state, and redirectUri are required');
+      throw new BadRequestException(
+        'code, state, and redirectUri are required',
+      );
     }
 
     const verifiedState = this.verifyDropboxOauthState(state);
@@ -258,11 +268,7 @@ export class SettingsController {
       user.userId,
     );
     if (result.access_token) {
-      await this.settingsService.set(
-        'DROPBOX_ACCESS_TOKEN',
-        '',
-        user.userId,
-      );
+      await this.settingsService.set('DROPBOX_ACCESS_TOKEN', '', user.userId);
     }
 
     return {
@@ -271,10 +277,59 @@ export class SettingsController {
     };
   }
 
+  @Post('email/test')
+  @UseGuards(PermissionGuard)
+  @RequirePermission(Permission.SETTINGS_UPDATE)
+  @ApiOperation({ summary: 'Send a test email using current email settings' })
+  async sendTestEmail(
+    @CurrentUser() user: AuthUser,
+    @Body()
+    body: Partial<EmailConfig> & {
+      to?: string;
+      smtpPassword?: string;
+    },
+  ) {
+    const to = String(body?.to ?? '').trim();
+    if (!to) {
+      throw new BadRequestException('Test recipient email is required');
+    }
+
+    const override = await this.buildEmailConfigOverride(body);
+    try {
+      await this.emailService.sendTestEmail(to, override);
+      await this.auditEvents.record({
+        userId: user.userId,
+        action: AUDIT_ACTION.EMAIL_TEST_SENT,
+        details: {
+          recipient: to,
+          providerPreset: override.providerPreset,
+          status: 'success',
+          message: 'Test email sent',
+        },
+      });
+    } catch (err) {
+      await this.auditEvents.record({
+        userId: user.userId,
+        action: AUDIT_ACTION.EMAIL_TEST_FAILED,
+        details: {
+          recipient: to,
+          providerPreset: override.providerPreset,
+          status: 'failed',
+          message:
+            err instanceof Error ? err.message : 'Test email failed to send',
+        },
+      });
+      throw err;
+    }
+    return { success: true, message: 'Test email sent successfully' };
+  }
+
   @Patch()
   @UseGuards(PermissionGuard)
   @RequirePermission(Permission.SETTINGS_UPDATE)
-  @ApiOperation({ summary: 'Update system settings (requires SETTINGS_UPDATE)' })
+  @ApiOperation({
+    summary: 'Update system settings (requires SETTINGS_UPDATE)',
+  })
   async updateSettings(
     @CurrentUser() user: AuthUser,
     @Body() body: Record<string, any>,
@@ -284,19 +339,39 @@ export class SettingsController {
     }
 
     const updates: Promise<any>[] = [];
+    const changedEmailKeys = new Set<string>();
+    const changedSettingsKeys = new Set<string>();
 
     if (body.STORAGE_PROVIDER) {
       if (!['LOCAL', 'S3', 'GCS', 'DROPBOX'].includes(body.STORAGE_PROVIDER)) {
-        throw new BadRequestException('STORAGE_PROVIDER must be LOCAL, S3, GCS, or DROPBOX');
+        throw new BadRequestException(
+          'STORAGE_PROVIDER must be LOCAL, S3, GCS, or DROPBOX',
+        );
       }
-      updates.push(this.settingsService.set('STORAGE_PROVIDER', body.STORAGE_PROVIDER, user.userId));
+      updates.push(
+        this.settingsService.set(
+          'STORAGE_PROVIDER',
+          body.STORAGE_PROVIDER,
+          user.userId,
+        ),
+      );
+      changedSettingsKeys.add('STORAGE_PROVIDER');
     }
 
     // S3-compatible settings
-    const s3Keys = ['S3_BUCKET_NAME', 'S3_REGION', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'S3_ENDPOINT'];
+    const s3Keys = [
+      'S3_BUCKET_NAME',
+      'S3_REGION',
+      'S3_ACCESS_KEY_ID',
+      'S3_SECRET_ACCESS_KEY',
+      'S3_ENDPOINT',
+    ];
     for (const key of s3Keys) {
       if (body[key] !== undefined) {
-        updates.push(this.settingsService.set(key, String(body[key]), user.userId));
+        updates.push(
+          this.settingsService.set(key, String(body[key]), user.userId),
+        );
+        changedSettingsKeys.add(key);
       }
     }
 
@@ -304,7 +379,10 @@ export class SettingsController {
     const gcsKeys = ['GCS_BUCKET_NAME', 'GCS_SERVICE_ACCOUNT_KEY'];
     for (const key of gcsKeys) {
       if (body[key] !== undefined) {
-        updates.push(this.settingsService.set(key, String(body[key]), user.userId));
+        updates.push(
+          this.settingsService.set(key, String(body[key]), user.userId),
+        );
+        changedSettingsKeys.add(key);
       }
     }
 
@@ -318,13 +396,60 @@ export class SettingsController {
     ];
     for (const key of dropboxKeys) {
       if (body[key] !== undefined) {
-        updates.push(this.settingsService.set(key, String(body[key]), user.userId));
+        updates.push(
+          this.settingsService.set(key, String(body[key]), user.userId),
+        );
+        changedSettingsKeys.add(key);
+      }
+    }
+
+    const emailKeys = [
+      'EMAIL_ENABLED',
+      'EMAIL_PROVIDER_PRESET',
+      'EMAIL_FROM_NAME',
+      'EMAIL_FROM_ADDRESS',
+      'EMAIL_REPLY_TO',
+      'SMTP_HOST',
+      'SMTP_PORT',
+      'SMTP_SECURE',
+      'SMTP_USERNAME',
+      'SMTP_PASSWORD',
+    ];
+    for (const key of emailKeys) {
+      if (body[key] !== undefined) {
+        const value = String(body[key]);
+        if (key === 'SMTP_PASSWORD' && value === MASKED_SECRET_VALUE) {
+          continue;
+        }
+        if (
+          key === 'EMAIL_PROVIDER_PRESET' &&
+          ![
+            'CUSTOM_SMTP',
+            'GMAIL',
+            'DOMAIN_SMTP',
+            'MAILJET_SMTP',
+            'SENDGRID_SMTP',
+            'AWS_SES_SMTP',
+          ].includes(value)
+        ) {
+          throw new BadRequestException('EMAIL_PROVIDER_PRESET is invalid');
+        }
+        if (key === 'SMTP_PORT') {
+          const port = Number(value);
+          if (!Number.isInteger(port) || port < 1 || port > 65535) {
+            throw new BadRequestException('SMTP_PORT must be a valid port');
+          }
+        }
+        updates.push(this.settingsService.set(key, value, user.userId));
+        changedEmailKeys.add(key);
       }
     }
 
     if (body.ALLOWED_MIME_TYPES) {
       if (!Array.isArray(body.ALLOWED_MIME_TYPES)) {
-        throw new BadRequestException('ALLOWED_MIME_TYPES must be an array of strings');
+        throw new BadRequestException(
+          'ALLOWED_MIME_TYPES must be an array of strings',
+        );
       }
       updates.push(
         this.settingsService.set(
@@ -333,26 +458,41 @@ export class SettingsController {
           user.userId,
         ),
       );
+      changedSettingsKeys.add('ALLOWED_MIME_TYPES');
     }
 
     if (body.MAX_UPLOAD_SIZE_MB !== undefined) {
       const size = parseInt(body.MAX_UPLOAD_SIZE_MB, 10);
       if (isNaN(size) || size < 1) {
-        throw new BadRequestException('MAX_UPLOAD_SIZE_MB must be a positive integer');
+        throw new BadRequestException(
+          'MAX_UPLOAD_SIZE_MB must be a positive integer',
+        );
       }
       updates.push(
-        this.settingsService.set('MAX_UPLOAD_SIZE_MB', size.toString(), user.userId),
+        this.settingsService.set(
+          'MAX_UPLOAD_SIZE_MB',
+          size.toString(),
+          user.userId,
+        ),
       );
+      changedSettingsKeys.add('MAX_UPLOAD_SIZE_MB');
     }
 
     if (body.LOCAL_STORAGE_LIMIT_GB !== undefined) {
       const gb = parseInt(body.LOCAL_STORAGE_LIMIT_GB, 10);
       if (isNaN(gb) || gb < 1) {
-        throw new BadRequestException('LOCAL_STORAGE_LIMIT_GB must be a positive integer');
+        throw new BadRequestException(
+          'LOCAL_STORAGE_LIMIT_GB must be a positive integer',
+        );
       }
       updates.push(
-        this.settingsService.set('LOCAL_STORAGE_LIMIT_GB', gb.toString(), user.userId),
+        this.settingsService.set(
+          'LOCAL_STORAGE_LIMIT_GB',
+          gb.toString(),
+          user.userId,
+        ),
       );
+      changedSettingsKeys.add('LOCAL_STORAGE_LIMIT_GB');
     }
 
     if (body.LOCAL_STORAGE_PATH !== undefined) {
@@ -361,19 +501,78 @@ export class SettingsController {
       updates.push(
         this.settingsService.set('LOCAL_STORAGE_PATH', path, user.userId),
       );
+      changedSettingsKeys.add('LOCAL_STORAGE_PATH');
     }
 
     if (body.DEFAULT_RESET_PASSWORD !== undefined) {
       if (String(body.DEFAULT_RESET_PASSWORD).length < 8) {
-        throw new BadRequestException('DEFAULT_RESET_PASSWORD must be at least 8 characters');
+        throw new BadRequestException(
+          'DEFAULT_RESET_PASSWORD must be at least 8 characters',
+        );
       }
       updates.push(
-        this.settingsService.set('DEFAULT_RESET_PASSWORD', body.DEFAULT_RESET_PASSWORD, user.userId),
+        this.settingsService.set(
+          'DEFAULT_RESET_PASSWORD',
+          body.DEFAULT_RESET_PASSWORD,
+          user.userId,
+        ),
       );
+      changedSettingsKeys.add('DEFAULT_RESET_PASSWORD');
     }
 
     await Promise.all(updates);
 
+    if (changedEmailKeys.size > 0) {
+      await this.auditEvents.record({
+        userId: user.userId,
+        action: AUDIT_ACTION.EMAIL_SETTINGS_UPDATED,
+        details: {
+          changedKeys: [...changedEmailKeys].sort(),
+          providerPreset: body.EMAIL_PROVIDER_PRESET,
+          status: 'success',
+          message: 'Email settings updated',
+        },
+      });
+    }
+
+    if (changedSettingsKeys.size > 0) {
+      await this.auditEvents.record({
+        userId: user.userId,
+        action: AUDIT_ACTION.SETTINGS_UPDATED,
+        details: {
+          changedKeys: [...changedSettingsKeys].sort(),
+          status: 'success',
+          message: 'System settings updated',
+        },
+      });
+    }
+
     return { success: true, message: 'Settings updated successfully' };
+  }
+
+  private async buildEmailConfigOverride(
+    body: Partial<EmailConfig> & { smtpPassword?: string },
+  ): Promise<Partial<EmailConfig>> {
+    const saved = await this.settingsService.getEmailConfig();
+    return {
+      enabled: true,
+      providerPreset:
+        (body.providerPreset as EmailProviderPreset | undefined) ??
+        saved.providerPreset,
+      fromName: body.fromName ?? saved.fromName,
+      fromAddress: body.fromAddress ?? saved.fromAddress,
+      replyTo: body.replyTo ?? saved.replyTo,
+      smtpHost: body.smtpHost ?? saved.smtpHost,
+      smtpPort: Number(body.smtpPort ?? saved.smtpPort) || saved.smtpPort,
+      smtpSecure:
+        typeof body.smtpSecure === 'boolean'
+          ? body.smtpSecure
+          : saved.smtpSecure,
+      smtpUsername: body.smtpUsername ?? saved.smtpUsername,
+      smtpPassword:
+        body.smtpPassword && body.smtpPassword !== MASKED_SECRET_VALUE
+          ? body.smtpPassword
+          : saved.smtpPassword,
+    };
   }
 }

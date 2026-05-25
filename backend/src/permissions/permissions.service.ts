@@ -1,7 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Permission } from '@prisma/client';
 import { PERMISSIONS_REPOSITORY } from './permissions.constants';
-import type { PermissionsRepository } from './permissions.repository';
+import type {
+  PermissionsRepository,
+  UserPermissionBreakdown,
+} from './permissions.repository';
 
 @Injectable()
 export class PermissionsService {
@@ -16,6 +19,12 @@ export class PermissionsService {
    */
   async getUserPermissions(userId: string): Promise<Set<Permission>> {
     return this.permissionsRepository.getUserPermissions(userId);
+  }
+
+  async getUserPermissionBreakdown(
+    userId: string,
+  ): Promise<UserPermissionBreakdown> {
+    return this.permissionsRepository.getUserPermissionBreakdown(userId);
   }
 
   async hasAll(userId: string, permissions: Permission[]): Promise<boolean> {

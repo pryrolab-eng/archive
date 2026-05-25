@@ -19,6 +19,8 @@ export interface UsersRepository {
       twoFactorEnabled?: boolean;
       twoFactorSecret?: string | null;
       lastLogin?: Date;
+      passwordHash?: string;
+      refreshTokenHash?: string | null;
     },
   ): Promise<User>;
 }

@@ -10,7 +10,7 @@ import { DOCUMENTS_REPOSITORY } from './documents.repository';
 import type { DocumentsRepository } from './documents.repository';
 import type { CreateDocumentDto } from './dto/create-document.dto';
 import { NotificationsService } from '../notifications/notifications.service';
-import { NotificationType, Permission } from '@prisma/client';
+import { NotificationType, Permission, StorageProvider } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { PermissionsService } from '../permissions/permissions.service';
 
@@ -18,6 +18,7 @@ export interface FileInfo {
   originalFilename: string;
   mimeType: string;
   sizeBytes: number;
+  storageProvider: StorageProvider;
   storageKey: string;
 }
 

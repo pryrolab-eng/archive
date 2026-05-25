@@ -5,4 +5,5 @@ export type AuthUser = {
   role: string;
   /** Assigned department for catalog/upload scoping; null if not assigned yet. */
   departmentId: string | null;
+  sessionId?: string;
 };
