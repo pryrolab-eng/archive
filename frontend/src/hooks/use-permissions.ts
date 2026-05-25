@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { SystemPermission } from "@/lib/types";
+import type { SystemPermission, UserPermissionBreakdown } from "@/lib/types";
 
 export type { SystemPermission };
 
@@ -15,7 +15,7 @@ export function useMyPermissions() {
 }
 
 export function useUserPermissions(userId: string) {
-  return useQuery<SystemPermission[]>({
+  return useQuery<UserPermissionBreakdown>({
     queryKey: ["users", userId, "permissions"],
     queryFn: async () => {
       const response = await api.get(`/users/${userId}/permissions`);

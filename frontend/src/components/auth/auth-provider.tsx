@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { User, SystemPermission } from "@/lib/types";
 import { api } from "@/lib/api";
-import { getAuthToken, clearAuthToken } from "@/lib/auth";
+import { getAuthToken, clearAuthToken, setAuthToken } from "@/lib/auth";
 import { useRouter, usePathname } from "next/navigation";
 
 interface AuthContextType {
@@ -20,18 +20,37 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [permissions, setPermissions] = useState<Set<SystemPermission>>(new Set());
+  const [permissions, setPermissions] = useState<Set<SystemPermission>>(
+    new Set(),
+  );
   const [loading, setLoading] = useState(true);
   const router = useRouter();
   const pathname = usePathname();
 
   const refreshUser = async () => {
-    const token = getAuthToken();
+    let token = getAuthToken();
     if (!token) {
-      setUser(null);
-      setPermissions(new Set());
-      setLoading(false);
-      return;
+      try {
+        const response = await api.post<{ accessToken: string }>(
+          "/auth/refresh",
+        );
+        setAuthToken(response.data.accessToken);
+        token = response.data.accessToken;
+      } catch {
+        setUser(null);
+        setPermissions(new Set());
+        setLoading(false);
+        if (
+          pathname !== "/login" &&
+          pathname !== "/register" &&
+          pathname !== "/forgot-password" &&
+          pathname !== "/reset-password" &&
+          !pathname.startsWith("/shared/")
+        ) {
+          router.replace("/login?reason=session-expired");
+        }
+        return;
+      }
     }
 
     try {
@@ -76,7 +95,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const hasPermission = (p: SystemPermission) => isAdmin || permissions.has(p);
 
   return (
-    <AuthContext.Provider value={{ user, permissions, hasPermission, isAdmin, loading, refreshUser, logout }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        permissions,
+        hasPermission,
+        isAdmin,
+        loading,
+        refreshUser,
+        logout,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import { setAuthToken, setRefreshToken } from "@/lib/auth";
+import { setAuthToken } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -18,6 +18,7 @@ import { AnimatePresence } from "framer-motion";
 export default function LoginPage() {
   const router = useRouter();
   const isDesignMode = process.env.NEXT_PUBLIC_DESIGN_MODE === "true";
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [mfaToken, setMfaToken] = useState("");
@@ -28,17 +29,23 @@ export default function LoginPage() {
   const [mfaAttempts, setMfaAttempts] = useState(0);
   const MAX_MFA_ATTEMPTS = 3;
 
+  useEffect(() => {
+    setSessionExpired(
+      new URLSearchParams(window.location.search).get("reason") ===
+        "session-expired",
+    );
+  }, []);
+
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
 
     setLoading(true);
     try {
-      const response = await api.post<{ 
-        accessToken?: string; 
-        refreshToken?: string;
-        requires2fa?: boolean; 
-        mfaToken?: string; 
+      const response = await api.post<{
+        accessToken?: string;
+        requires2fa?: boolean;
+        mfaToken?: string;
       }>("/auth/login", {
         email,
         password,
@@ -49,9 +56,6 @@ export default function LoginPage() {
         setShowMfa(true);
       } else if (response.data.accessToken) {
         setAuthToken(response.data.accessToken);
-        if (response.data.refreshToken) {
-          setRefreshToken(response.data.refreshToken);
-        }
         router.replace("/dashboard");
       }
     } catch (err: any) {
@@ -66,14 +70,14 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
     try {
-      const response = await api.post<{ accessToken: string; refreshToken: string }>("/auth/2fa/verify-login", {
-        mfaToken,
-        code,
-      });
+      const response = await api.post<{ accessToken: string }>(
+        "/auth/2fa/verify-login",
+        {
+          mfaToken,
+          code,
+        },
+      );
       setAuthToken(response.data.accessToken);
-      if (response.data.refreshToken) {
-        setRefreshToken(response.data.refreshToken);
-      }
       router.replace("/dashboard");
     } catch {
       const newAttempts = mfaAttempts + 1;
@@ -88,7 +92,9 @@ export default function LoginPage() {
           setError("");
         }, 2000);
       } else {
-        setError(`Invalid verification code. ${MAX_MFA_ATTEMPTS - newAttempts} attempt${MAX_MFA_ATTEMPTS - newAttempts === 1 ? "" : "s"} remaining.`);
+        setError(
+          `Invalid verification code. ${MAX_MFA_ATTEMPTS - newAttempts} attempt${MAX_MFA_ATTEMPTS - newAttempts === 1 ? "" : "s"} remaining.`,
+        );
       }
     } finally {
       setLoading(false);
@@ -103,9 +109,17 @@ export default function LoginPage() {
             <div className="space-y-6 animate-in fade-in slide-in-from-left-4 duration-300">
               <div className="space-y-2">
                 <h1 className="text-2xl font-semibold tracking-tight">Login</h1>
+                {sessionExpired && (
+                  <CustomToast
+                    name="Session expired"
+                    message="Your session expired. Please sign in again."
+                    duration={8000}
+                  />
+                )}
                 {isDesignMode ? (
                   <p className="text-sm text-zinc-500">
-                    Design mode is enabled. Use any credentials to enter the dashboard.
+                    Design mode is enabled. Use any credentials to enter the
+                    dashboard.
                   </p>
                 ) : (
                   <p className="text-sm text-zinc-500 text-pretty">
@@ -127,7 +141,15 @@ export default function LoginPage() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="password">Password</Label>
+                  <div className="flex items-center justify-between gap-3">
+                    <Label htmlFor="password">Password</Label>
+                    <Link
+                      href="/forgot-password"
+                      className="text-xs font-medium text-zinc-600 hover:text-zinc-900"
+                    >
+                      Forgot password?
+                    </Link>
+                  </div>
                   <PasswordInput
                     id="password"
                     value={password}
@@ -136,14 +158,22 @@ export default function LoginPage() {
                     required
                   />
                 </div>
-                <Button className="w-full rounded bg-primary text-white hover:bg-[#0070d9]" disabled={loading}>
-                  {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                <Button
+                  className="w-full rounded bg-primary text-white hover:bg-[#0070d9]"
+                  disabled={loading}
+                >
+                  {loading ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : null}
                   {isDesignMode ? "Enter Dashboard" : "Login"}
                 </Button>
               </form>
               <div className="text-sm text-zinc-500">
                 No account?{" "}
-                <Link href="/register" className="font-medium text-zinc-900 underline underline-offset-4">
+                <Link
+                  href="/register"
+                  className="font-medium text-zinc-900 underline underline-offset-4"
+                >
                   Register
                 </Link>
               </div>
@@ -151,7 +181,7 @@ export default function LoginPage() {
           ) : (
             <div className="space-y-6 animate-in fade-in slide-in-from-right-4 duration-300">
               <div className="space-y-2">
-                <button 
+                <button
                   onClick={() => setShowMfa(false)}
                   className="group flex items-center gap-2 text-xs text-zinc-500 hover:text-zinc-900 transition-colors"
                 >
@@ -160,15 +190,23 @@ export default function LoginPage() {
                 </button>
                 <div className="flex items-center gap-2 pt-2">
                   <ShieldCheck className="h-6 w-6 text-zinc-900" />
-                  <h1 className="text-2xl font-semibold tracking-tight">Two-Factor Auth</h1>
+                  <h1 className="text-2xl font-semibold tracking-tight">
+                    Two-Factor Auth
+                  </h1>
                 </div>
                 <p className="text-sm text-zinc-500">
-                  Enter the 6-digit code from your authenticator app to verify your identity.
+                  Enter the 6-digit code from your authenticator app to verify
+                  your identity.
                 </p>
               </div>
               <form onSubmit={onVerifyMfa} className="space-y-4">
                 <div className="space-y-2">
-                  <Label htmlFor="code" className="text-xs uppercase tracking-wider text-zinc-500">Verification Code</Label>
+                  <Label
+                    htmlFor="code"
+                    className="text-xs uppercase tracking-wider text-zinc-500"
+                  >
+                    Verification Code
+                  </Label>
                   <OtpInput
                     value={code}
                     onChange={setCode}
@@ -186,8 +224,8 @@ export default function LoginPage() {
                     ))}
                   </div>
                 </div>
-                <Button 
-                  type="submit" 
+                <Button
+                  type="submit"
                   className="w-full bg-primary border-[#0070d9] text-white hover:bg-[#006bd1] rounded h-12 flex items-center justify-between px-6 transition-all group"
                   disabled={loading}
                 >
@@ -208,13 +246,13 @@ export default function LoginPage() {
           )}
         </div>
       </Card>
-      
+
       <AnimatePresence>
         {error && (
-          <CustomToast 
-            name="Authentication Error" 
-            message={error} 
-            onClose={() => setError("")} 
+          <CustomToast
+            name="Authentication Error"
+            message={error}
+            onClose={() => setError("")}
           />
         )}
       </AnimatePresence>

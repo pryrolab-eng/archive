@@ -2,11 +2,11 @@ export type Classification = "INTERNAL" | "RESTRICTED" | "CONFIDENTIAL";
 export type DocumentStatus = "PENDING" | "APPROVED" | "REJECTED";
 
 export type NotificationType =
-  | 'ACCESS_REQUEST_SUBMITTED'
-  | 'DOCUMENT_PENDING_APPROVAL'
-  | 'ACCESS_REQUEST_RESOLVED'
-  | 'DOCUMENT_APPROVED'
-  | 'DOCUMENT_REJECTED';
+  | "ACCESS_REQUEST_SUBMITTED"
+  | "DOCUMENT_PENDING_APPROVAL"
+  | "ACCESS_REQUEST_RESOLVED"
+  | "DOCUMENT_APPROVED"
+  | "DOCUMENT_REJECTED";
 
 export interface NotificationDto {
   id: string;
@@ -43,7 +43,11 @@ export enum StorageProvider {
   DROPBOX = "DROPBOX",
 }
 
-export type StorageUsageSource = "app-db" | "provider-api" | "configured-quota" | "unknown";
+export type StorageUsageSource =
+  | "app-db"
+  | "provider-api"
+  | "configured-quota"
+  | "unknown";
 
 export interface StorageProviderSummary {
   provider: StorageProvider;
@@ -143,11 +147,17 @@ export type SystemPermission =
   | "DEPARTMENT_DELETE"
   | "DEPARTMENT_MANAGE_MEMBERS";
 
+export interface UserPermissionBreakdown {
+  rolePermissions: SystemPermission[];
+  directPermissions: SystemPermission[];
+  effectivePermissions: SystemPermission[];
+}
+
 export interface User {
   id: string;
   name?: string;
   email: string;
-  role: string | null;   // Role name string e.g. "ADMIN", "USER", or custom
+  role: string | null; // Role name string e.g. "ADMIN", "USER", or custom
   roleId: string | null; // Role UUID for assignment
   status: UserStatus;
   createdAt: string;
@@ -158,7 +168,21 @@ export interface User {
   department?: { id: string; name: string } | null;
 }
 
-export type AccessRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export interface UserSession {
+  id: string;
+  userId: string;
+  deviceLabel: string;
+  ipAddress: string | null;
+  lastIpAddress: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  isCurrent: boolean;
+}
+
+export type AccessRequestStatus = "PENDING" | "APPROVED" | "REJECTED";
 
 export interface AccessRequest {
   id: string;
@@ -185,7 +209,9 @@ export interface DashboardSummary {
     files: number;
     pending: number;
   };
-  recentDocuments: (Document & { uploadedBy: { name: string | null; email: string } })[];
+  recentDocuments: (Document & {
+    uploadedBy: { name: string | null; email: string };
+  })[];
   storageStats: {
     name: string;
     used: number;

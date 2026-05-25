@@ -12,8 +12,8 @@ interface ActivityFeedCardProps {
 
 export function ActivityFeedCard({ logs, isLoading }: ActivityFeedCardProps) {
   return (
-    <Card className="rounded border-zinc-200 h-full overflow-hidden flex flex-col">
-      <CardHeader className="border-b border-zinc-100/50 pb-4">
+    <Card className="flex h-[380px] max-h-[380px] flex-col overflow-hidden rounded border-zinc-200 xl:h-full">
+      <CardHeader className="shrink-0 border-b border-zinc-100/50 pb-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className="h-8 w-8 rounded border border-zinc-100 bg-white flex items-center justify-center text-zinc-600">
@@ -30,7 +30,7 @@ export function ActivityFeedCard({ logs, isLoading }: ActivityFeedCardProps) {
           </div>
         </div>
       </CardHeader>
-      <CardContent className="flex-1 overflow-auto p-4 custom-scrollbar">
+      <CardContent className="min-h-0 flex-1 overflow-y-auto p-4 custom-scrollbar">
         <div className="flex flex-col gap-6 relative before:absolute before:left-3.5 before:top-2 before:bottom-2 before:w-px before:bg-zinc-100">
           {isLoading ? (
             <div className="flex flex-col items-center justify-center h-40 gap-3 text-zinc-400">

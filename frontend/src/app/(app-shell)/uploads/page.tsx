@@ -11,6 +11,11 @@ import {
   Loader2,
   FileText,
   AlertTriangle,
+  ScanLine,
+  Wand2,
+  Wifi,
+  WifiOff,
+  Download,
 } from "lucide-react";
 
 import { useAuth } from "@/components/auth/auth-provider";
@@ -34,6 +39,42 @@ import {
 import { CLASSIFICATIONS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
+const SCANNER_BRIDGE_URL =
+  process.env.NEXT_PUBLIC_SCANNER_BRIDGE_URL || "http://127.0.0.1:4157";
+
+const INTAKE_TEMPLATES = [
+  {
+    id: "general",
+    label: "General record",
+    description: "General archive record submitted for review and cataloging.",
+    classification: "INTERNAL",
+  },
+  {
+    id: "correspondence",
+    label: "Incoming letter",
+    description: "Incoming correspondence received for official records.",
+    classification: "INTERNAL",
+  },
+  {
+    id: "agreement",
+    label: "Agreement",
+    description: "Agreement or contract document submitted for secure retention.",
+    classification: "RESTRICTED",
+  },
+  {
+    id: "minutes",
+    label: "Meeting minutes",
+    description: "Meeting minutes submitted for departmental archive records.",
+    classification: "INTERNAL",
+  },
+] as const;
+
+type ScannerDevice = {
+  id: string;
+  name: string;
+  status?: string | null;
+};
+
 export default function UploadPage() {
   const { user, isAdmin, hasPermission } = useAuth();
   const router = useRouter();
@@ -50,6 +91,12 @@ export default function UploadPage() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const [departmentId, setDepartmentId] = useState("");
+  const [scannerBridge, setScannerBridge] = useState<{
+    status: "checking" | "available" | "unavailable";
+    scanners: ScannerDevice[];
+  }>({ status: "checking", scanners: [] });
+  const [selectedScannerId, setSelectedScannerId] = useState("");
+  const [isScanning, setIsScanning] = useState(false);
 
   const { data: uploadDepts = [], isLoading: deptsLoading } = useDepartmentsForUpload();
   const canPickAnyDept = isAdmin || hasPermission("DOCUMENT_VIEW_ALL");
@@ -76,10 +123,64 @@ export default function UploadPage() {
   const maxSizeMB = settings?.MAX_UPLOAD_SIZE_MB ? parseInt(settings.MAX_UPLOAD_SIZE_MB.value, 10) : 50;
   const allowedMimes = settings?.ALLOWED_MIME_TYPES ? (settings.ALLOWED_MIME_TYPES.value as string[]) : ["application/pdf"];
   const DESCRIPTION_MIN_LEN = 3;
+  const totalFileSizeMB = files.reduce((total, file) => total + file.size, 0) / 1024 / 1024;
 
-  const addFilesFromFileList = (fileList: FileList | null) => {
-    if (!fileList?.length) return;
-    const incoming = Array.from(fileList);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 1200);
+
+    async function detectScannerBridge() {
+      try {
+        const health = await fetch(`${SCANNER_BRIDGE_URL}/health`, {
+          signal: controller.signal,
+        });
+        if (!health.ok) throw new Error("Scanner bridge is not healthy");
+
+        let scanners: ScannerDevice[] = [];
+        try {
+          const response = await fetch(`${SCANNER_BRIDGE_URL}/scanners`, {
+            signal: controller.signal,
+          });
+          if (response.ok) {
+            const data = await response.json();
+            scanners = Array.isArray(data?.scanners)
+              ? data.scanners
+                  .map((scanner: any, index: number) => {
+                    const name =
+                      typeof scanner === "string" ? scanner : scanner?.name;
+                    if (!name) return null;
+                    return {
+                      id: scanner?.id || name || `scanner-${index + 1}`,
+                      name,
+                      status: scanner?.status ?? null,
+                    };
+                  })
+                  .filter(Boolean) as ScannerDevice[]
+              : [];
+          }
+        } catch {
+          scanners = [];
+        }
+
+        setScannerBridge({ status: "available", scanners });
+        setSelectedScannerId((current) => current || scanners[0]?.id || "");
+      } catch {
+        setScannerBridge({ status: "unavailable", scanners: [] });
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    }
+
+    detectScannerBridge();
+
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, []);
+
+  const addFilesFromArray = (incoming: File[]) => {
+    if (!incoming.length) return 0;
     const rejected: string[] = [];
     const accepted: File[] = [];
     for (const f of incoming) {
@@ -107,6 +208,12 @@ export default function UploadPage() {
           : `No files added: ${sample}${more}`,
       );
     }
+    return accepted.length;
+  };
+
+  const addFilesFromFileList = (fileList: FileList | null) => {
+    if (!fileList?.length) return;
+    addFilesFromArray(Array.from(fileList));
   };
 
   const onDrop = (e: React.DragEvent) => {
@@ -129,10 +236,68 @@ export default function UploadPage() {
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
+  const createFileFromBase64 = (
+    base64: string,
+    fileName: string,
+    mimeType: string,
+  ) => {
+    const binary = window.atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new File([bytes], fileName, { type: mimeType });
+  };
+
+  const handleScanPage = async () => {
+    setError("");
+    setIsScanning(true);
+    try {
+      const response = await fetch(`${SCANNER_BRIDGE_URL}/scan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scannerId: selectedScannerId || undefined,
+          format: "jpeg",
+          dpi: 300,
+        }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok) {
+        throw new Error(data?.message || "Scanner did not return a page.");
+      }
+
+      const scannedFile = createFileFromBase64(
+        data.base64,
+        data.fileName || `scan-${Date.now()}.jpg`,
+        data.mimeType || "image/jpeg",
+      );
+      const addedCount = addFilesFromArray([scannedFile]);
+      if (addedCount === 0) {
+        setError(
+          `Scanned page was captured, but ${scannedFile.type || "that file type"} is not allowed by the current upload settings.`,
+        );
+      }
+    } catch (err: any) {
+      setError(
+        err?.message ||
+          "Scan failed. Check that the scanner is connected and try again.",
+      );
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
   const toggleCategory = (catId: string) => {
     setCategories((prev) =>
       prev.includes(catId) ? prev.filter((c) => c !== catId) : [...prev, catId]
     );
+  };
+
+  const applyTemplate = (template: (typeof INTAKE_TEMPLATES)[number]) => {
+    setDescription(template.description);
+    setClassification(template.classification);
+    setError("");
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -374,6 +539,110 @@ export default function UploadPage() {
           )}
         </div>
 
+        {/* Fast Intake Tools */}
+        <div className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
+          <div className="border border-zinc-200 bg-white p-4">
+            <div className="mb-3 flex items-center gap-2">
+              <Wand2 className="h-4 w-4 text-zinc-500" />
+              <h2 className="text-sm font-semibold text-zinc-900">
+                Quick intake templates
+              </h2>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {INTAKE_TEMPLATES.map((template) => (
+                <button
+                  key={template.id}
+                  type="button"
+                  onClick={() => applyTemplate(template)}
+                  className={cn(
+                    "border px-3 py-2 text-left text-xs transition-colors",
+                    description === template.description
+                      ? "border-primary bg-blue-50 text-zinc-950"
+                      : "border-zinc-200 bg-zinc-50/50 text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50",
+                  )}
+                >
+                  <span className="block font-bold">{template.label}</span>
+                  <span className="mt-0.5 block text-[11px] text-zinc-500">
+                    {template.classification.replace("_", " ")}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="border border-zinc-200 bg-white p-4">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <ScanLine className="h-4 w-4 text-zinc-500" />
+                <h2 className="text-sm font-semibold text-zinc-900">
+                  Scanner bridge
+                </h2>
+              </div>
+              {scannerBridge.status === "available" ? (
+                <Wifi className="h-4 w-4 text-emerald-600" />
+              ) : scannerBridge.status === "checking" ? (
+                <Loader2 className="h-4 w-4 animate-spin text-zinc-400" />
+              ) : (
+                <WifiOff className="h-4 w-4 text-zinc-400" />
+              )}
+            </div>
+            <p className="text-xs text-zinc-500">
+              {scannerBridge.status === "checking"
+                ? "Checking this laptop for the local scanner bridge..."
+                : scannerBridge.status === "available"
+                  ? scannerBridge.scanners.length > 0
+                    ? `${scannerBridge.scanners.length} scanner${scannerBridge.scanners.length === 1 ? "" : "s"} detected.`
+                    : "Scanner bridge is running. No scanner was reported yet."
+                  : "Scanner bridge is not installed or not running. File upload still works normally."}
+            </p>
+            {scannerBridge.status === "unavailable" && (
+              <a
+                href="/downloads/ubumwe-scanner-bridge-windows.zip"
+                download
+                className="mt-4 inline-flex h-9 w-full items-center justify-center rounded border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 transition-colors hover:bg-zinc-50"
+              >
+                <Download className="mr-2 h-3.5 w-3.5" />
+                Install scanner bridge
+              </a>
+            )}
+            {scannerBridge.status === "available" && scannerBridge.scanners.length > 0 && (
+              <div className="mt-4 space-y-3">
+                <select
+                  className="flex h-9 w-full rounded border border-zinc-200 bg-white px-3 text-xs text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-950 focus:ring-offset-2"
+                  value={selectedScannerId}
+                  onChange={(e) => setSelectedScannerId(e.target.value)}
+                  disabled={isScanning}
+                >
+                  {scannerBridge.scanners.map((scanner) => (
+                    <option key={scanner.id} value={scanner.id}>
+                      {scanner.name}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-9 w-full rounded border-zinc-200 text-xs"
+                  onClick={handleScanPage}
+                  disabled={isScanning}
+                >
+                  {isScanning ? (
+                    <>
+                      <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+                      Scanning page
+                    </>
+                  ) : (
+                    <>
+                      <ScanLine className="mr-2 h-3.5 w-3.5" />
+                      Scan page to batch
+                    </>
+                  )}
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+
         {/* Details Accordion */}
         <Accordion type="single" collapsible defaultValue="details" className="w-full">
           <AccordionItem value="details" className="border border-zinc-200 bg-white px-4">
@@ -523,6 +792,39 @@ export default function UploadPage() {
         </Accordion>
 
         {/* Error / Success Messages */}
+        {files.length > 0 && (
+          <div className="grid gap-3 border border-zinc-200 bg-white px-4 py-3 text-xs text-zinc-600 sm:grid-cols-3">
+            <div>
+              <span className="block text-[10px] font-bold uppercase text-zinc-400">
+                Batch
+              </span>
+              <span className="font-semibold text-zinc-900">
+                {files.length} file{files.length === 1 ? "" : "s"}
+              </span>
+            </div>
+            <div>
+              <span className="block text-[10px] font-bold uppercase text-zinc-400">
+                Total size
+              </span>
+              <span className="font-semibold text-zinc-900">
+                {totalFileSizeMB.toFixed(2)} MB
+              </span>
+            </div>
+            <div>
+              <span className="block text-[10px] font-bold uppercase text-zinc-400">
+                Metadata
+              </span>
+              <span className="font-semibold text-zinc-900">
+                {description.trim().length >= DESCRIPTION_MIN_LEN &&
+                categories.length > 0 &&
+                departmentId.trim()
+                  ? "Ready"
+                  : "Needs details"}
+              </span>
+            </div>
+          </div>
+        )}
+
         {error && (
           <div className="flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-100 px-4 py-3">
             <AlertTriangle className="h-4 w-4 shrink-0" />

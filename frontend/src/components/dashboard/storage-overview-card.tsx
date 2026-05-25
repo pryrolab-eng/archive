@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Database } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
@@ -44,6 +44,24 @@ export function StorageOverviewCard({
   isLoading = false,
 }: StorageOverviewCardProps) {
   const [selectedProviderName, setSelectedProviderName] = useState<string | null>(null);
+  const chartWrapRef = useRef<HTMLDivElement | null>(null);
+  const [chartHasSize, setChartHasSize] = useState(false);
+
+  useEffect(() => {
+    const node = chartWrapRef.current;
+    if (!node) return;
+
+    const updateSize = () => {
+      const rect = node.getBoundingClientRect();
+      setChartHasSize(rect.width > 0 && rect.height > 0);
+    };
+
+    updateSize();
+
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   const providerByName = useMemo(() => {
     const map = new Map<string, StorageProviderSummary>();
@@ -173,8 +191,12 @@ export function StorageOverviewCard({
             <p className="text-[11px] text-zinc-300">No data stored yet</p>
           </div>
         ) : (
-          <div className="h-[150px] w-full max-w-[220px] [&_.recharts-surface]:outline-none [&_.recharts-surface]:focus-visible:outline-none">
-            <ResponsiveContainer width="100%" height="100%" minWidth={100} minHeight={150} debounce={50}>
+          <div
+            ref={chartWrapRef}
+            className="h-[150px] min-w-[100px] w-full max-w-[220px] [&_.recharts-surface]:outline-none [&_.recharts-surface]:focus-visible:outline-none"
+          >
+            {chartHasSize ? (
+              <ResponsiveContainer width="100%" height="100%" minWidth={100} minHeight={150} debounce={50}>
                 <PieChart>
                   <Pie
                     data={chartData}
@@ -234,6 +256,7 @@ export function StorageOverviewCard({
                   />
                 </PieChart>
               </ResponsiveContainer>
+            ) : null}
           </div>
         )}
         {!isLoading && !isEmpty && hasLimit && (

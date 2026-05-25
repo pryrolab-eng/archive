@@ -2,12 +2,19 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 export function proxy(request: NextRequest) {
-  const token = request.cookies.get("auth_token")?.value;
+  const token =
+    request.cookies.get("auth_token")?.value ||
+    request.cookies.get("refresh_token")?.value;
   const { pathname } = request.nextUrl;
 
-  const isAuthPage = pathname === "/login" || pathname === "/register";
+  const isAuthPage =
+    pathname === "/login" ||
+    pathname === "/register" ||
+    pathname === "/forgot-password" ||
+    pathname === "/reset-password";
   const isPublicRoute = pathname.startsWith("/shared/");
-  const isPublicFile = pathname.startsWith("/_next") ||
+  const isPublicFile =
+    pathname.startsWith("/_next") ||
     pathname.startsWith("/api") ||
     pathname.includes(".");
 
