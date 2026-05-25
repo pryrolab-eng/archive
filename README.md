@@ -1,103 +1,94 @@
-# Fullstack Template (Next.js + NestJS)
+# Ubumwe Archive
 
-Production-ready starter template with:
-
-- Next.js (App Router), Tailwind CSS, reusable shadcn-style UI components
-- NestJS REST API with modular architecture
-- JWT authentication and protected routes
-- Reusable CRUD module example (`items`)
-- Optional Prisma + PostgreSQL data layer
+Ubumwe Archive is a document management and archive system with secure uploads,
+department scoping, role-based access control, audit logging, configurable
+storage providers, and optional direct scanner intake through a local bridge.
 
 ## Project Structure
 
 ```text
-fullstack-template/
-  backend/     # NestJS API
-  frontend/    # Next.js app
+ubumwe_archive/
+  backend/         # NestJS API, Prisma, PostgreSQL, storage, auth, RBAC
+  frontend/        # Next.js application
+  scanner-bridge/  # Local scanner helper for scan-to-upload workstations
 ```
 
-## Features Included
+## Development Setup
 
-- Auth: register, login, logout, `/auth/me`
-- Password hashing with `bcrypt`
-- Backend route protection with JWT guard
-- Frontend route protection with middleware + auth token cookie
-- Dashboard layout with responsive sidebar + navbar
-- Items CRUD (create/read/update/delete)
-- Global backend exception filter
-- Frontend global error boundary (`app/error.tsx`)
-- Loading UI with skeletons (`dashboard/items/loading.tsx`)
+### Backend
 
-## Setup
-
-### One-command installer (CLI)
-
-After publishing `create-fullstack-template` to npm:
-
-```bash
-npx create-fullstack-template my-app
-```
-
-It interactively configures env variables, DB provider, ports, package manager (`pnpm` or `npm`), and optional dependency installation.
-You can choose `fullstack`, `backend` only, or `frontend` only during setup.
-
-### 1) Backend
-
-```bash
+```powershell
 cd backend
 cp .env.example .env
 pnpm install
+pnpm run prisma:generate
+pnpm run prisma:migrate
 pnpm run start:dev
 ```
 
-Backend runs on `http://localhost:3000`.
+The backend runs on `http://localhost:3000` by default.
 
-If you want PostgreSQL persistence:
+### Frontend
 
-1. set `DB_PROVIDER=prisma` in `backend/.env`
-2. set a valid `DATABASE_URL`
-3. run:
-
-```bash
-cd backend
-pnpm run prisma:generate
-pnpm run prisma:migrate
-```
-
-### 2) Frontend
-
-```bash
+```powershell
 cd frontend
 cp .env.example .env.local
 pnpm install
-pnpm run dev
+pnpm run dev -- --port 3001
 ```
 
-Frontend runs on `http://localhost:3001` (or default Next.js port).
+The frontend runs on `http://localhost:3001`.
 
-## API Endpoints
+### Scanner Bridge
 
-### Auth
+The scanner bridge is only needed on laptops or workstations that scan directly
+into the system. Normal users who upload existing files do not need it.
 
-- `POST /auth/register`
-- `POST /auth/login`
-- `POST /auth/logout` (protected)
-- `GET /auth/me` (protected)
+```powershell
+cd scanner-bridge
+pnpm run package:windows
+```
 
-### Items (Protected)
+The Windows package is created at:
 
-- `GET /items`
-- `GET /items/:id`
-- `POST /items`
-- `PATCH /items/:id`
-- `DELETE /items/:id`
+```text
+scanner-bridge/release/ubumwe-scanner-bridge-windows.zip
+```
 
-## Notes
+The frontend also serves the package from:
 
-- Current storage is in-memory for template simplicity.
-- Data access is already abstracted behind repository tokens:
-  - `USERS_REPOSITORY` in `backend/src/users/users.repository.ts`
-  - `ITEMS_REPOSITORY` in `backend/src/items/items.repository.ts`
-- To reuse in other projects with a database, create Prisma/TypeORM repository classes and change the provider mapping in:
-  - `backend/src/users/users.module.ts`
-  - `backend/src/items/items.module.ts`
+```text
+frontend/public/downloads/ubumwe-scanner-bridge-windows.zip
+```
+
+In production, the web app should keep using the local bridge URL:
+
+```env
+NEXT_PUBLIC_SCANNER_BRIDGE_URL=http://127.0.0.1:4157
+```
+
+This means each scanning laptop talks to its own local scanner bridge. The
+central backend does not need scanner hardware attached.
+
+## Core Capabilities
+
+- JWT authentication and protected routes
+- Department-scoped document access
+- Role permissions plus additive direct user permissions
+- Storage provider configuration and provider-specific file access
+- Audit logging for sensitive actions
+- Controlled document downloads
+- Direct scanner intake through a local workstation bridge
+
+## Quality Checks
+
+```powershell
+cd backend
+pnpm run build
+
+cd ../frontend
+pnpm exec tsc --noEmit
+```
+
+Focused backend tests can be run with `pnpm test -- <spec files>` from the
+`backend` directory.
